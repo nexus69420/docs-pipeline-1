@@ -643,6 +643,18 @@ def init_db():
                 instance TEXT NOT NULL, name TEXT NOT NULL, operation_id TEXT NOT NULL,
                 PRIMARY KEY(instance, name)
             )""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS search_consumer_routes (
+                consumer_id TEXT PRIMARY KEY, instance TEXT NOT NULL, logical_index TEXT NOT NULL,
+                physical_index TEXT NOT NULL, backend_url TEXT NOT NULL, profile_hash TEXT NOT NULL,
+                config_hash TEXT NOT NULL, revision TEXT NOT NULL, verified_at TEXT,
+                operation_id TEXT NOT NULL
+            )""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS search_route_operations (
+                id TEXT PRIMARY KEY, consumer_id TEXT NOT NULL, instance TEXT NOT NULL,
+                logical_index TEXT NOT NULL, physical_index TEXT NOT NULL, actor TEXT NOT NULL,
+                status TEXT NOT NULL, baseline_json TEXT NOT NULL, error_message TEXT,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            )""")
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_tenant_indexes_instance
                 ON tenant_indexes(instance)

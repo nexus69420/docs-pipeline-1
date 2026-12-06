@@ -3,13 +3,33 @@
 from fastapi import APIRouter, HTTPException, Header, Query, Response
 from typing import Optional
 from .. import db, vector_store
-from ..auth.deps import RequirePipeline, RequirePlatformAdmin, RequireSearch
+from ..auth.deps import RequireAdmin, RequirePipeline, RequirePlatformAdmin, RequireSearch
 from ..auth.tenancy import assert_instance_access
 from ..models import SearchSettings, SearchSettingsUpdate, SettingsAuditResponse
 from ..services import access, indexes, search as search_service
-from ..services import index_creation, index_management
+from ..services import index_creation, index_management, search_routing
 
 router = APIRouter()
+
+
+@router.get("/indexes/search-services")
+def get_search_consumers(user: RequireSearch):
+    return search_routing.list_consumers(user)
+
+
+@router.post("/indexes/search-services/{consumer_id}/preview")
+def preview_search_route(consumer_id: str, payload: search_routing.Selection, user: RequireAdmin):
+    return search_routing.preview(consumer_id,payload,user)
+
+
+@router.get("/indexes/search-routing/{operation_id}")
+def get_search_route_operation(operation_id: str, user: RequireAdmin):
+    return search_routing.public(search_routing.visible(operation_id,user)[1])
+
+
+@router.post("/indexes/search-routing/{operation_id}/confirm")
+def confirm_search_route(operation_id: str, payload: search_routing.Confirmation, user: RequireAdmin):
+    return search_routing.confirm(operation_id,payload,user)
 
 
 @router.get("/indexes/search-targets")

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 from fastapi import HTTPException
 
-from .. import db, vector_store
+from .. import db, search_consumers, vector_store
 from ..auth.permissions import Permission
 from ..instances import normalize_instance
 from . import access, indexes
@@ -131,8 +131,17 @@ def read_inventory(user, *, target=None, limit=50, offset=0, query=""):
     import_enabled = os.environ.get("CHUNK_IMPORT_DEPLOYMENT", "").strip().lower() == "dev"
     configured = [("Configured backend default",vector_store.default_physical_index()),
                   ("Configured physical search target",db.get_search_settings()["indexName"])]
+    with db.get_connection() as conn:
+        routes=[dict(r) for r in conn.execute("SELECT consumer_id,instance,physical_index,backend_url FROM search_consumer_routes")]
+    try: observed_definitions=search_consumers.definitions()
+    except ValueError: observed_definitions=[]
     for row in rows.values():
         row["usage"].extend(label for label,name in configured if physical_for(name)==row["physical_index"])
+        row["usage"].extend("DEV search: "+r["consumer_id"] for r in routes
+                            if (allowed is None or r["instance"] in allowed) and r["physical_index"]==row["physical_index"] and
+                            store is not None and r["backend_url"]==store.url)
+        row["usage"].extend(f"{c.environment.upper()} search (configured): {c.label}" for c in observed_definitions
+                            if (allowed is None or c.instance in allowed) and c.protected_collection==row["physical_index"])
         for r in row["registrations"]:
             if import_enabled and imports.get(r["instance"]) == r["name"]:
                 row["usage"].append(f"{r['instance']}: prepared-chunk DEV import target")
@@ -229,7 +238,7 @@ def read_inventory(user, *, target=None, limit=50, offset=0, query=""):
             "Only indexes registered to your search-enabled tenants and their pipeline history are visible. "
             "Unregistered backend collections require data-unrestricted operator access."
         ),
-        "usage_note": "Usage is from this pipeline's configuration. External chat/voice consumers are not tracked here.",
+        "usage_note": "Configured search services are shown separately below. Unregistered external chat/voice consumers remain unknown.",
     }
     if target is not None:
         return {**result, "index": rows[target]}

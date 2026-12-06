@@ -18,6 +18,9 @@ import types
 import pytest
 
 MODULES = [
+    "pipeline.search_consumers",
+    "pipeline.search_gateway",
+    "pipeline.services.search_routing",
     "pipeline.app",
     "pipeline.routers",
     "pipeline.routers.admin",

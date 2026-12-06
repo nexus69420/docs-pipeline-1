@@ -25,6 +25,7 @@ def snapshot(instance, *, default_docs=False, conn=None):
     history = [dict(r) for r in conn.execute("SELECT s.*, d.instance FROM document_index_status s JOIN documents d ON d.workflow_id = s.workflow_id ORDER BY s.workflow_id, s.index_name")]
     imports = [dict(r) for r in conn.execute("SELECT p.*, d.instance FROM prepared_imports p JOIN documents d ON d.workflow_id = p.workflow_id ORDER BY p.workflow_id")]
     jobs = [dict(r) for r in conn.execute(f"SELECT j.* FROM document_jobs j JOIN documents d ON d.workflow_id=j.workflow_id WHERE 1=1 {scope} ORDER BY j.id", params)]
+    routes = [dict(r) for r in conn.execute("SELECT * FROM search_consumer_routes ORDER BY consumer_id")]
     tenant = conn.execute("SELECT * FROM tenants WHERE id=?", (instance,)).fetchone()
     default = next((r for r in registry if r["instance"] == instance and r["is_default"]), None)
     manifests = {}
@@ -32,7 +33,7 @@ def snapshot(instance, *, default_docs=False, conn=None):
         manifests = {d["workflow_id"]: import_state.manifest(d["workflow_id"], conn=conn)
                      for d in docs if d["index"] is None or (default and d["index"] == default["name"])}
     return {"tenant": dict(tenant) if tenant else None, "registry": registry, "documents": docs,
-            "history": history, "imports": imports, "jobs": jobs, "manifests": manifests}
+            "history": history, "imports": imports, "jobs": jobs, "manifests": manifests, "consumer_routes":routes}
 
 
 def reserve(record):

@@ -151,6 +151,7 @@ TIERS: dict[Any, tuple[str, Permission | None]] = {
 # Path-parameter values for the live request. The resources do not exist: a tier
 # must reject during dependency resolution, before the handler looks anything up.
 PATH_PARAMS = {
+    "consumer_id": "dev-guard",
     "operation_id": "creation-guard",
     "workflow_id": "wf-guard",
     "artifact_id": "1",
@@ -236,6 +237,10 @@ ROUTE_TIERS: list[tuple[str, str, Any]] = [
     ('GET', '/indexes', RequireSearch),
     ('GET', '/indexes/detail', RequireSearch),
     ('GET', '/indexes/search-targets', RequireSearch),
+    ('GET', '/indexes/search-services', RequireSearch),
+    ('POST', '/indexes/search-services/{consumer_id}/preview', RequireAdmin),
+    ('GET', '/indexes/search-routing/{operation_id}', RequireAdmin),
+    ('POST', '/indexes/search-routing/{operation_id}/confirm', RequireAdmin),
     ('GET', '/tenants/{instance}/indexes/{name}/management', RequireSearch),
     ('POST', '/tenants/{instance}/indexes/{name}/management/preview', RequirePipeline),
     ('GET', '/indexes/operations/{operation_id}', RequirePipeline),

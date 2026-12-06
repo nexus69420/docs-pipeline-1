@@ -609,6 +609,11 @@ Alias resolution is rechecked even when the stored name matches the expected
 physical name: a deleted collection name may have been reused as an alias. The
 workbench disables search when a registered destination cannot be verified.
 
+The Indexes page also shows per-service DEV/PROD retrieval targets. PROD is
+observation-only; managed DEV switching uses separate admin-only, previewed
+operations and a gateway that shares approved SQL routing state. It does not
+change ingestion defaults. See [the routing contract and deployment boundary](SEARCH_ROUTING.md).
+
 ### Managed index creation (Qdrant)
 
 `/indexes/new` creates an **additional empty collection**, with optional display

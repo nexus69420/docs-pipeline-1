@@ -13,7 +13,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from .. import db, index_operation_state as state, vector_store
+from .. import db, index_operation_state as state, search_consumers, vector_store
 from ..auth.permissions import Permission
 from ..index_creation_state import stamp
 from ..index_locks import collection_lock
@@ -103,7 +103,8 @@ def _config():
     return {"embedding": index_creation.profile(), "mapping": os.environ.get("QDRANT_INDEX_MAP", ""),
             "suffix": os.environ.get("QDRANT_INDEX_SUFFIX", ""), "default": vector_store.default_physical_index(),
             "search": db.get_search_settings()["indexName"], "import_deployment": os.environ.get("CHUNK_IMPORT_DEPLOYMENT", ""),
-            "import_targets": os.environ.get("CHUNK_IMPORT_DEV_TARGETS", "")}
+            "import_targets": os.environ.get("CHUNK_IMPORT_DEV_TARGETS", ""),
+            "search_consumers":os.environ.get("SEARCH_CONSUMERS_JSON","[]")}
 
 
 def evidence(snapshot, record, aliases):
@@ -130,6 +131,8 @@ def evidence(snapshot, record, aliases):
         value.update(registrations=registrations,default=default,documents=snapshot["documents"],
                      history=history,publications=publications,jobs=snapshot["jobs"],manifests=snapshot["manifests"],
                      aliases={k:v for k,v in aliases.items() if v in relevant or k in relevant})
+        value["consumer_routes"]=[r for r in snapshot["consumer_routes"] if r["physical_index"] in relevant or
+                                  (r["instance"]==record["instance"] and r["logical_index"]==record["name"])]
     return digest(value), row, default, registrations, history, publications
 
 
@@ -197,6 +200,14 @@ def _plan(record, snapshot, store, aliases):
             blockers.append("Prepared-import routing cannot be verified; reconcile its configuration first")
     if any(_physical(r["marqo_index"],aliases) == target for r in import_rows): known.append("Configured prepared-import target")
     if publications: known.append("Pinned prepared-import publications")
+    routes=[r for r in snapshot["consumer_routes"] if r["backend_url"]==store.url and r["physical_index"]==target]
+    for route in routes: known.append("Managed DEV search: "+route["consumer_id"] if route["instance"]==record["instance"] else "Other tenant search service")
+    external=record.get("_external",[])
+    if action=="delete":
+        for consumer in external:
+            if consumer["state"]!="reported": blockers.append("A configured external search service could not be verified")
+            if target in {consumer.get("collection"),consumer.get("protected_collection")}:
+                known.append("External search: "+consumer["label"])
     affected = moved if action == "set_default" else [d for d in snapshot["documents"] if d["workflow_id"] in {h["workflow_id"] for h in history}]
     busy_ids = {d["workflow_id"] for d in moved+assigned+affected}
     busy = any(j["workflow_id"] in busy_ids and j["status"] in {"running","queued","pending","waiting_review"} for j in snapshot["jobs"])
@@ -244,6 +255,8 @@ def _plan(record, snapshot, store, aliases):
         if assigned: blockers.append("Documents are still assigned here; move/reconcile their destination first")
         if busy: blockers.append("A related document job is still active")
         if action == "unregister":
+            if any(r["instance"]==record["instance"] and r["logical_index"]==record["name"] for r in snapshot["consumer_routes"]):
+                blockers.append("A managed DEV search service still uses this logical registration")
             if _imports(snapshot,record["instance"],record["name"]) or any(p["instance"] == record["instance"] and p["logical_index"] == record["name"] for p in publications):
                 blockers.append("A prepared-import route/publication still uses this logical registration")
             if not others and known: blockers.append("A configured consumer still depends on this collection registration")
@@ -256,14 +269,15 @@ def _plan(record, snapshot, store, aliases):
     if action != "edit" and any(payload.get(k) is not None for k in ("display_name","purpose","on_disk_payload")):
         blockers.append("Edit fields cannot be combined with this action")
     impact = {"allowed":not blockers,"blockers":list(dict.fromkeys(blockers)),"physical_index":target,
-              "known_consumers":known,"external_consumers":"Not automatically discoverable; removal requires operator confirmation",
+              "known_consumers":known,"external_consumers":"Configured services are checked; unregistered consumers still require operator confirmation",
               "documents_assigned":len(assigned),"affected_documents":len(affected),"unset_index_documents":sum(d["index"] is None for d in moved),
               "documents":[{"workflow_id":d["workflow_id"],"filename":d["display_name"] or d["filename"]} for d in affected[:100]],
               "live_records":live["records"] if live and live["own_records"] == live["records"] else None,
               "old_default":old_name,"changes":desired,"data_retained":action == "unregister",
               "model_read_only":True,"backend_already_deleted":missing_after_delete}
     baseline = {"sql_hash":sql_hash,"live":live,"marker":marker,"desired":desired,
-                "affected_ids":[d["workflow_id"] for d in moved],"history_names":sorted({h["index_name"] for h in history})}
+                "affected_ids":[d["workflow_id"] for d in moved],"history_names":sorted({h["index_name"] for h in history}),
+                "external":external}
     return baseline,impact
 
 
@@ -280,6 +294,7 @@ def preview(instance,name,payload,user):
               "physical_index":_physical(row["marqo_index"],aliases),"created_at":stamp(),"updated_at":stamp()}
     state.reserve(record)
     try:
+        record["_external"]=search_consumers.protections(instance) if payload.action=="delete" else []
         before = state.snapshot(instance,default_docs=payload.action == "set_default")
         baseline,impact = _plan(record,before,store,aliases)
         after = state.snapshot(instance,default_docs=payload.action == "set_default")
@@ -303,6 +318,7 @@ def recheck(operation_id,user):
             fence = state.fence(record)
             record["_fenced"] = bool(fence and fence["operation_id"] == record["id"])
             record["_recovering"] = record["status"] in {"running","needs_retry","blocked"}
+            record["_external"]=search_consumers.protections(record["instance"]) if record["action"]=="delete" else []
             aliases = store.list_index_aliases()
             if record["physical_index"] in aliases: raise ValueError("The target name became an alias; recheck was blocked")
             snap = state.snapshot(record["instance"],default_docs=record["action"] == "set_default")
@@ -357,6 +373,8 @@ def execute(operation_id,confirmation,user):
                 if evidence(current,record,aliases)[0] != baseline["sql_hash"]:
                     raise ValueError("Pipeline/consumer state changed since preview; no further change was made")
             validate(snap)
+            if record["action"]=="delete" and search_consumers.protections(record["instance"])!=baseline.get("external",[]):
+                raise ValueError("External search-service routing changed or could not be verified; refresh the preview")
             target = record["physical_index"]
             if target in aliases: raise ValueError("The target became a native alias; operation blocked")
             exists = store.index_exists(target) if baseline["live"] is not None else None

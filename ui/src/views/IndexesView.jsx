@@ -5,6 +5,7 @@ import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Notice } from '../components/Notice'
 import { IndexMetrics, IndexState } from '../components/IndexInventoryParts'
+import SearchRoutingPanel from '../components/SearchRoutingPanel'
 import { fetchJson, formatCompactDateTime } from '../lib/pipelineUi'
 import { useAuth } from '../auth/AuthProvider'
 
@@ -49,6 +50,7 @@ export default function IndexesView() {
       </Button>
       </div>
     </div>
+    <SearchRoutingPanel onChanged={()=>setRefresh(v=>v+1)} />
     {error && <Notice tone="error">{error}</Notice>}
     {loading && <p role="status">Loading index inventory…</p>}
     {data && <>
