@@ -574,12 +574,31 @@ Mark / unmark demo document. Permission: `admin`.
 | `GET` | `/documents/{workflow_id}/marqo/chunks` | Same retrieval as status; returns `hits` only |
 | `POST` | `/marqo/search` | Search index; permission `search`. Restricted callers are tenant-filtered when the index has `instance`. If it does not, search is **fail-closed** (empty hits, `effective_config.tenant_scope=blocked_legacy_index`) unless `ALLOW_UNSCOPED_LEGACY_SEARCH=true`. |
 | `GET` | `/marqo/indexes/summary` · `…/settings` · `…/stats` | Index introspection |
+| `GET` | `/indexes` | Backend-neutral collection inventory; permission `search`, filtered again to search-enabled tenant memberships. Combines empty registrations, assigned SQL documents, historical receipts and backend discovery. Groups configured mappings and native Qdrant aliases by physical collection. |
+| `GET` | `/indexes/detail?name=…&limit=50&offset=0&q=…` | Canonical physical name from inventory; same access boundary, 404 for unowned targets. Includes paginated pipeline document metadata and a credential-free live schema view. `limit` 1–100, nonnegative `offset`, optional filename/title/workflow filter. |
 | `GET` | `/admin/index/schema` | Admin schema check |
 | `POST` | `/admin/index/create` | Admin create helper |
 | `GET` | `/admin/ingest-info` | Ingest config snapshot |
 
 Prefer live OpenAPI for `POST /marqo/search` body keys; server merges search
 settings defaults.
+
+The inventory reports SQL assignments, current chunks, cached indexing receipts
+and live backend record totals separately. Duplicate workflow receipts across
+aliases use the latest indexed receipt, not their sum. SQL counts include demo
+and disabled documents; they are not a content parity check. Backend failure is
+unknown/unavailable, not zero. Whole-collection totals and settings are withheld
+when a restricted caller's exclusive ownership cannot be established. Only the
+existing data-unrestricted local operator can discover unregistered collections;
+a realm `master_admin` does not acquire tenant data access. This covers the
+configured backend connection, not every external backend or chat/voice consumer.
+
+Collection detail search uses the existing `/marqo/search` endpoint with an
+explicit authorised `instance`/logical `index` and optional
+`expected_physical_index`. When supplied, the server resolves native aliases,
+rejects routing drift with 409 before retrieval, and queries the verified
+physical collection. Existing search requests without this field are unchanged.
+Metadata inspection does not load embedding models or modify index settings.
 
 ---
 

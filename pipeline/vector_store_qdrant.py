@@ -543,7 +543,7 @@ class QdrantStore:
         advertised.update({"text", "text_for_embedding", "description"})
         return live, advertised
 
-    def get_settings(self, index: str) -> dict:
+    def get_readonly_settings(self, index: str) -> dict:
         if not self.index_exists(index):
             raise VectorStoreError(f"Index '{index}' not found")
         info = self._live_collection_info(index)
@@ -598,7 +598,6 @@ class QdrantStore:
                 "size": dense_size,
                 "distance": dense_distance,
                 "multivector_comparator": dense_comparator,
-                "expected_size": int(self.embedder.dense_dim),
             },
             "sparse": {
                 "name": _SPARSE_VECTOR,
@@ -610,6 +609,11 @@ class QdrantStore:
             # so a synthetic allFields floor cannot hide schema drift.
             "payload_schema_fields": sorted(live_names),
         }
+        return settings
+
+    def get_settings(self, index: str) -> dict:
+        settings = self.get_readonly_settings(index)
+        settings["dense"]["expected_size"] = int(self.embedder.dense_dim)
         # Same gate as describe_index: a dense-only collection must not look like
         # a passage index to callers that only inspect tensorFields.
         if not self._passage_write_errors(settings):
@@ -864,6 +868,27 @@ class QdrantStore:
         try:
             collections = self.client().get_collections().collections
             return [{"indexName": collection.name} for collection in collections]
+        except Exception as error:
+            raise VectorStoreError(str(error)) from error
+
+    def list_index_aliases(self) -> dict[str, str]:
+        try:
+            return {alias.alias_name: alias.collection_name for alias in self.client().get_aliases().aliases}
+        except Exception as error:
+            raise VectorStoreError(str(error)) from error
+
+    def scoped_record_count(self, index: str, instances: Sequence[str]) -> int | None:
+        from qdrant_client.http import models as rest
+
+        if not instances:
+            return None
+        try:
+            condition = rest.FieldCondition(key="instance", match=rest.MatchAny(any=list(instances)))
+            if self.client().count(collection_name=index, count_filter=rest.Filter(must_not=[condition]), exact=True).count:
+                return None
+            # Never return a global count after the ownership check: a foreign
+            # concurrent insert must not leak through that second read.
+            return self.client().count(collection_name=index, count_filter=rest.Filter(must=[condition]), exact=True).count
         except Exception as error:
             raise VectorStoreError(str(error)) from error
 

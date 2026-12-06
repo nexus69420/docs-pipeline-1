@@ -66,6 +66,39 @@ def _record(number, *, workflow="wf-a", instance="tenant-a"):
     }
 
 
+def test_readonly_schema_inspection_never_loads_the_embedder(store, monkeypatch):
+    def forbidden():
+        raise AssertionError("Metadata inspection must not load embedding models")
+
+    store._embedder = None
+    monkeypatch.setattr("pipeline.vector_store_qdrant.get_embedder", forbidden)
+    settings = store.get_readonly_settings("vet")
+    assert settings["dense"]["size"] == 4
+    assert "expected_size" not in settings["dense"]
+    assert settings["tensorFields"] == []  # No claim of write compatibility.
+    assert store._embedder is None
+
+
+def test_native_alias_inventory_uses_real_sdk(store):
+    from qdrant_client import models
+
+    store.client().update_collection_aliases(change_aliases_operations=[
+        models.CreateAliasOperation(create_alias=models.CreateAlias(collection_name="vet", alias_name="active")),
+    ])
+    assert store.list_index_aliases() == {"active": "vet"}
+    assert store.list_indexes() == [{"indexName": "vet"}]
+
+
+def test_scoped_inventory_count_rejects_foreign_and_missing_tenant_stamps(store):
+    store.add_documents("vet",[_record(1)])
+    assert store.scoped_record_count("vet",["tenant-a"])==1
+    store.add_documents("vet",[_record(2,instance="tenant-b")])
+    assert store.scoped_record_count("vet",["tenant-a"]) is None
+    assert store.scoped_record_count("vet",["tenant-a","tenant-b"])==2
+    store.client().delete_payload("vet",keys=["instance"],points=[record_id_to_point_id(_record(2)["_id"])])
+    assert store.scoped_record_count("vet",["tenant-a","tenant-b"]) is None
+
+
 @pytest.mark.parametrize("method", ["TENSOR", "LEXICAL", "HYBRID"])
 def test_search_respects_tenant_and_visibility_filters(store, method):
     records = [_record(1), _record(2), _record(1, workflow="wf-b", instance="tenant-b")]

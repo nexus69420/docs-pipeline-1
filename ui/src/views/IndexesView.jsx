@@ -1,300 +1,89 @@
 import React, { useEffect, useState } from 'react'
-import { Badge } from '../components/ui/badge'
+import { Link } from 'react-router-dom'
+import { Database, RefreshCcw } from 'lucide-react'
 import { Button } from '../components/ui/button'
-import { Card, CardContent } from '../components/ui/card'
-import { Skeleton } from '../components/ui/skeleton'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '../components/ui/alert-dialog'
+import { Input } from '../components/ui/input'
 import { Notice } from '../components/Notice'
-import { fetchJson, formatCompactDateTime, formatCount } from '../lib/pipelineUi'
+import { IndexMetrics, IndexState } from '../components/IndexInventoryParts'
+import { fetchJson, formatCompactDateTime } from '../lib/pipelineUi'
 import { useAuth } from '../auth/AuthProvider'
-import { Activity, AlertTriangle, CheckCircle, ChevronDown, ChevronUp, Clock, Database, HardDrive, RefreshCcw } from 'lucide-react'
-
-function formatMetric(value, suffix = '') {
-  if (value === null || value === undefined || value === '') return '—'
-  return `${value}${suffix}`
-}
 
 export default function IndexesView() {
-  const [loading, setLoading] = useState(true)
-  const [expandedIndex, setExpandedIndex] = useState(null)
-  const [indexRows, setIndexRows] = useState([])
+  const [data, setData] = useState(null)
   const [error, setError] = useState('')
-  const [actionMessage, setActionMessage] = useState('')
-  const [busyIndex, setBusyIndex] = useState('')
-  const [confirm, setConfirm] = useState(null) // { indexName, mode, workflowIds, total }
-  const [previewBusy, setPreviewBusy] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [refresh, setRefresh] = useState(0)
+  const [filter, setFilter] = useState('')
   const { hasPermission } = useAuth()
-  const canPipeline = hasPermission('pipeline')
 
   useEffect(() => {
-    load()
-  }, [])
-
-  async function load() {
+    const controller = new AbortController()
     setLoading(true)
     setError('')
-    try {
-      const rows = await fetchJson('/marqo/indexes/summary')
-      setIndexRows(Array.isArray(rows) ? rows : [])
-    } catch (loadError) {
-      setError(loadError.message)
-    } finally {
-      setLoading(false)
-    }
-  }
+    setData(null)
+    fetchJson('/indexes', { signal: controller.signal })
+      .then(value => {
+        if (!value || !Array.isArray(value.indexes) || typeof value.backend!=='string') throw new Error('Index inventory response could not be verified. Refresh and retry.')
+        if (!controller.signal.aborted) setData(value)
+      })
+      .catch(err => { if (!controller.signal.aborted) setError(err.message) })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => controller.abort()
+  }, [refresh])
 
-  async function requestReindex(indexName, mode) {
-    setPreviewBusy(indexName)
-    setError('')
-    setActionMessage('')
-    try {
-      const selection = await fetchJson(
-        `/marqo/indexes/${encodeURIComponent(indexName)}/documents?mode=${encodeURIComponent(mode)}`
-      )
-      const workflowIds = Array.isArray(selection?.workflow_ids) ? selection.workflow_ids : []
-      const total = Number(selection?.total) || workflowIds.length
-      if (!workflowIds.length) {
-        setActionMessage(
-          `No eligible documents on index ${indexName} for ${mode === 'stale' ? 'stale' : 'full'} reindex.`
-        )
-        return
-      }
-      setConfirm({ indexName, mode, workflowIds, total })
-    } catch (previewError) {
-      setError(previewError.message)
-    } finally {
-      setPreviewBusy('')
-    }
-  }
+  const rows = (data?.indexes || []).filter(row => JSON.stringify([
+    row.physical_index, row.aliases, row.registrations, row.usage,
+    row.live_state, row.ownership, data.backend,
+  ]).toLowerCase().includes(filter.toLowerCase()))
 
-  async function runConfirmedReindex() {
-    if (!confirm) return
-    const { indexName, mode, workflowIds, total } = confirm
-    setConfirm(null)
-    setBusyIndex(indexName)
-    setActionMessage('')
-    setError('')
-    try {
-      const result = await fetchJson(
-        `/documents/bulk/reindex?index_name=${encodeURIComponent(indexName)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ workflow_ids: workflowIds }),
-        }
-      )
-      const succeeded = Number(result?.succeeded) || 0
-      const failed = Number(result?.failed) || 0
-      const modeLabel = mode === 'stale' ? 'stale' : 'full'
-      if (failed > 0) {
-        setError(
-          `${succeeded} of ${total} workflow${total === 1 ? '' : 's'} queued for ${modeLabel} reindex on ${indexName}; ${failed} failed.`
-        )
-      } else {
-        setActionMessage(
-          `${succeeded} workflow${succeeded === 1 ? '' : 's'} queued for ${modeLabel} reindex on ${indexName}.`
-        )
-      }
-      await load()
-    } catch (actionError) {
-      setError(actionError.message)
-    } finally {
-      setBusyIndex('')
-    }
-  }
-
-  if (loading) {
-    return (
-      <div className="p-6 max-w-7xl mx-auto space-y-4">
-        <Skeleton className="h-8 w-32" />
-        <Skeleton className="h-4 w-48 mt-1" />
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-[180px] rounded-lg" />
-          ))}
-        </div>
-      </div>
-    )
-  }
-
-  if (!error && indexRows.length === 0) {
-    return (
-      <div className="p-6 max-w-7xl mx-auto space-y-4">
-        <div>
-          <h1 className="text-2xl font-serif font-semibold text-foreground">Indexes</h1>
-          <p className="text-sm text-muted-foreground mt-1">Search index health and status</p>
-        </div>
-        <div className="panel p-16 text-center">
-          <Database className="h-10 w-10 mx-auto mb-3 text-muted-foreground/30" />
-          <p className="text-sm font-medium text-foreground">No indexes configured</p>
-          <p className="text-xs text-muted-foreground mt-1">Indexes will appear here once documents complete ingestion</p>
-        </div>
-      </div>
-    )
-  }
-
-  const confirmLabel = confirm?.mode === 'stale' ? 'stale reindex' : 'full reindex'
-  const indexBusy = (name) => busyIndex === name || previewBusy === name
-
-  return (
-    <div className="p-6 max-w-7xl mx-auto space-y-4">
+  return <div className="p-6 max-w-7xl mx-auto space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h1 className="text-2xl font-serif font-semibold text-foreground">Indexes</h1>
-        <p className="text-sm text-muted-foreground mt-1">Search index health and status</p>
+        <h1 className="text-2xl font-serif font-semibold">Indexes</h1>
+        <p className="text-sm text-muted-foreground mt-1">Collections on the configured pipeline connection</p>
       </div>
-
-      {error ? <Notice tone="error">{error}</Notice> : null}
-      {actionMessage ? <Notice tone="success">{actionMessage}</Notice> : null}
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {indexRows.map(idx => {
-          const health = idx.live_error ? 'degraded' : idx.stale_documents > 0 ? 'warning' : 'healthy'
-          return (
-            <div key={idx.index_name} className={`panel ${health === 'degraded' ? 'border-destructive/30' : health === 'warning' ? 'border-warning/30' : ''}`}>
-              <div className="panel-header flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Database className="h-4 w-4 text-muted-foreground" />
-                  <h3 className="text-sm font-semibold font-mono text-foreground">{idx.index_name}</h3>
-                </div>
-                <div className="flex items-center gap-2">
-                  {health === 'healthy' ? <CheckCircle className="h-3.5 w-3.5 text-success" /> : <AlertTriangle className={`h-3.5 w-3.5 ${health === 'warning' ? 'text-warning' : 'text-destructive'}`} />}
-                  {idx.stale_documents > 0 ? (
-                    <Badge variant="warning"><AlertTriangle className="h-3 w-3 mr-1" />Stale</Badge>
-                  ) : (
-                    <Badge variant="success"><CheckCircle className="h-3 w-3 mr-1" />Synced</Badge>
-                  )}
-                  {idx.has_domain_tags_field === false ? (
-                    <Badge variant="outline">No tag field</Badge>
-                  ) : idx.has_domain_tags_field ? (
-                    <Badge variant="secondary">Tag filters</Badge>
-                  ) : null}
-                </div>
-              </div>
-              <div className="p-4 space-y-4">
-                <div className="grid grid-cols-3 gap-4">
-                  <div>
-                    <p className="text-xs text-muted-foreground uppercase tracking-wider">Documents</p>
-                    <p className="text-xl font-semibold font-serif mt-1">{formatCount(idx.documents)}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-muted-foreground uppercase tracking-wider">Chunks</p>
-                    <p className="text-xl font-semibold font-serif mt-1">{formatCount(idx.indexed_chunks)}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-muted-foreground uppercase tracking-wider">Stale</p>
-                    <p className={`text-xl font-semibold font-serif mt-1 ${idx.stale_documents > 0 ? 'text-warning' : ''}`}>
-                      {formatCount(idx.stale_documents)}
-                    </p>
-                  </div>
-                </div>
-
-                {idx.stale_documents > 0 ? (
-                  <Card className="border-warning/30 bg-warning/10 shadow-none">
-                    <CardContent className="flex items-center gap-3 p-3">
-                      <RefreshCcw className="h-4 w-4 shrink-0 text-warning" />
-                      <span className="text-sm text-foreground">{formatCount(idx.stale_documents)} document(s) need reindexing</span>
-                      <Button
-                        size="sm"
-                        variant="warning"
-                        className="ml-auto"
-                        disabled={indexBusy(idx.index_name) || !canPipeline}
-                        onClick={() => requestReindex(idx.index_name, 'stale')}
-                      >
-                        {indexBusy(idx.index_name) ? 'Queueing...' : 'Reindex Stale'}
-                      </Button>
-                    </CardContent>
-                  </Card>
-                ) : null}
-
-                <button
-                  className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors w-full"
-                  onClick={() => setExpandedIndex(expandedIndex === idx.index_name ? null : idx.index_name)}
-                >
-                  {expandedIndex === idx.index_name ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                  Index stats
-                </button>
-
-                {expandedIndex === idx.index_name ? (
-                  <div className="grid grid-cols-3 gap-3 pt-2 border-t border-border">
-                    <div className="flex items-center gap-2">
-                      <Activity className="h-3.5 w-3.5 text-muted-foreground" />
-                      <div>
-                        <p className="text-[10px] text-muted-foreground">Avg Query</p>
-                        <p className="text-xs font-medium">{formatMetric(idx.avg_query_ms ?? idx.live_stats?.avgQueryMs, 'ms')}</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <HardDrive className="h-3.5 w-3.5 text-muted-foreground" />
-                      <div>
-                        <p className="text-[10px] text-muted-foreground">Storage</p>
-                        <p className="text-xs font-medium">{formatMetric(idx.storage_mb ?? idx.live_stats?.storageMb, ' MB')}</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-                      <div>
-                        <p className="text-[10px] text-muted-foreground">Updated</p>
-                        <p className="text-xs font-medium">{formatCompactDateTime(idx.last_indexed_at)}</p>
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
-
-                <div className="flex items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="text-xs h-7"
-                    disabled={indexBusy(idx.index_name) || !canPipeline}
-                    onClick={() => requestReindex(idx.index_name, 'all')}
-                  >
-                    <RefreshCcw className="h-3 w-3 mr-1" />
-                    {indexBusy(idx.index_name) ? 'Queueing...' : 'Full Reindex'}
-                  </Button>
-                </div>
-
-                <div className="text-xs text-muted-foreground">
-                  Last updated: {formatCompactDateTime(idx.last_indexed_at)}
-                </div>
-              </div>
-            </div>
-          )
-        })}
-      </div>
-
-      <AlertDialog open={Boolean(confirm)} onOpenChange={(open) => { if (!open) setConfirm(null) }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Confirm {confirmLabel}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              This will queue reingestion for{' '}
-              <span className="font-medium text-foreground">
-                {formatCount(confirm?.total || 0)} document{(confirm?.total || 0) === 1 ? '' : 's'}
-              </span>{' '}
-              on index <span className="font-mono text-foreground">{confirm?.indexName}</span>
-              {confirm?.mode === 'all' ? ' (completed / ready / chunk-review / stale only)' : ' (stale only)'}
-              . Other indexes are not touched. This cannot be undone from this screen.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={runConfirmedReindex}>
-              Queue reindex
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <Button variant="outline" disabled={loading} onClick={() => setRefresh(v => v + 1)}>
+        <RefreshCcw className="h-4 w-4 mr-2" />Refresh
+      </Button>
     </div>
-  )
+    {error && <Notice tone="error">{error}</Notice>}
+    {loading && <p role="status">Loading index inventory…</p>}
+    {data && <>
+      <div className="text-sm text-muted-foreground space-y-1">
+        <p>{data.backend.toUpperCase()} · {data.connection} · Checked {formatCompactDateTime(data.checked_at)}</p>
+        <p>{data.scope_note}</p>
+        <p>{data.usage_note}</p>
+        <p>Live records count backend entries, not PDF files. SQL counts include demo and disabled records and do not prove live content coverage.</p>
+      </div>
+      {data.discovery_error && <Notice>{data.discovery_error}</Notice>}
+      <Input aria-label="Filter indexes" placeholder="Filter by collection, tenant, alias, status or usage…" value={filter} onChange={e => setFilter(e.target.value)} />
+      <p className="text-xs text-muted-foreground">Showing {rows.length} of {data.indexes.length} index entries</p>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        {rows.map(row => <article className="panel p-4 space-y-4 min-w-0" key={row.physical_index}>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <h2 className="font-mono text-sm font-semibold break-all flex items-start gap-2">
+              <Database className="h-4 w-4 shrink-0 mt-0.5" />
+              <Link className="text-primary hover:underline" to={`/indexes/detail?name=${encodeURIComponent(row.physical_index)}`}>{row.physical_index}</Link>
+            </h2>
+            <IndexState row={row} />
+          </div>
+          <IndexMetrics row={row} />
+          <div className="text-xs text-muted-foreground space-y-1 break-words">
+            <p>Registered targets: {row.registrations.map(r => `${r.instance} / ${r.name}`).join(', ') || 'None'}</p>
+            <p>Stored pipeline names: {row.aliases.join(', ') || 'None'}</p>
+            <p>Known usage: {row.usage.join('; ') || 'No configured usage found in this pipeline'}</p>
+            {row.ownership === 'unregistered' && <p>Unregistered collection — ownership and purpose unresolved.</p>}
+            {row.ownership === 'history_only' && <p>Historical pipeline records only — no current registration.</p>}
+            {row.live_scope === 'withheld' && <p>Whole-collection counts withheld: exclusive ownership is not established.</p>}
+          </div>
+          {row.live_error && !data.discovery_error && <Notice>{row.live_error}</Notice>}
+          <Link className="text-sm text-primary hover:underline" to={`/indexes/detail?name=${encodeURIComponent(row.physical_index)}`}>Inspect collection →</Link>
+        </article>)}
+      </div>
+      {!rows.length && <div className="panel p-8 text-center">{filter ? 'No visible collections match this filter.' : 'No registered indexes or index history in your scope.'}</div>}
+      {hasPermission('pipeline') && <p className="text-xs text-muted-foreground">
+        <Link className="text-primary hover:underline" to="/indexes/history">Existing reindex controls</Link> use SQL history names. Collection creation, editing and deletion will be handled separately.
+      </p>}
+    </>}
+  </div>
 }

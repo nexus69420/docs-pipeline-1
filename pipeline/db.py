@@ -2453,6 +2453,44 @@ def list_runs(
         return [dict(row) for row in rows]
 
 
+def index_inventory_snapshot(instances: Optional[list[str]]) -> dict:
+    """Read registry, scoped pipeline records and ownership in one SQL snapshot.
+
+    Ownership is internal metadata for suppressing shared-collection totals; it
+    must never be returned directly to a tenant. No backend reads or writes.
+    """
+    scope, params, empty = _normalized_instance_filter(instances, "d.instance")
+    with get_connection() as conn:
+        conn.execute("BEGIN")
+        registry = [dict(r) for r in conn.execute("SELECT * FROM tenant_indexes")]
+        owners = [dict(r) for r in conn.execute(
+            "SELECT DISTINCT s.index_name, d.instance FROM document_index_status s "
+            "JOIN documents d ON d.workflow_id = s.workflow_id"
+        )]
+        if empty:
+            return {"registry": registry, "owners": owners, "documents": [], "history": []}
+        documents = [dict(r) for r in conn.execute(f"""
+            SELECT d.workflow_id, d.document_id, d.filename, d.display_name,
+                   d.instance, d."index", d.stage, d.reindex_required,
+                   d.is_demo, d.is_disabled, d.query_enabled,
+                   COALESCE(c.chunks, 0) AS sql_chunks,
+                   COALESCE(c.excluded, 0) AS excluded_chunks
+            FROM documents d LEFT JOIN (
+                SELECT workflow_id, COUNT(*) AS chunks,
+                       SUM(CASE WHEN is_excluded = 1 THEN 1 ELSE 0 END) AS excluded
+                FROM chunks GROUP BY workflow_id
+            ) c ON c.workflow_id = d.workflow_id
+            WHERE 1=1 {scope}
+        """, params)]
+        history = [dict(r) for r in conn.execute(f"""
+            SELECT s.workflow_id, s.index_name, s.chunk_count_indexed,
+                   s.last_indexed_at, s.last_verified_at, s.status
+            FROM document_index_status s JOIN documents d ON d.workflow_id = s.workflow_id
+            WHERE 1=1 {scope}
+        """, params)]
+    return {"registry": registry, "owners": owners, "documents": documents, "history": history}
+
+
 def list_index_summaries(
     include_demo: bool = False,
     include_disabled: bool = False,

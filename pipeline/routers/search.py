@@ -11,6 +11,26 @@ from ..services import access, indexes, search as search_service
 router = APIRouter()
 
 
+@router.get("/indexes")
+def get_index_inventory(user: RequireSearch):
+    from ..services.index_inventory import read_inventory
+
+    return read_inventory(user)
+
+
+@router.get("/indexes/detail")
+def get_index_detail(
+    user: RequireSearch,
+    name: str = Query(..., min_length=1, max_length=255),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    q: str = Query("", max_length=200),
+):
+    from ..services.index_inventory import read_inventory
+
+    return read_inventory(user, target=name, limit=limit, offset=offset, query=q)
+
+
 @router.get("/taxonomy/domain-tags")
 async def get_domain_tag_taxonomy(
     user: RequireSearch,
@@ -186,6 +206,20 @@ async def run_marqo_search(payload: dict, user: RequireSearch):
         )
 
     store = vector_store.get_vector_store()
+    expected = payload.get("expected_physical_index")
+    if expected is not None:
+        if not isinstance(expected, str) or not expected or len(expected) > 255:
+            raise HTTPException(400, "expected_physical_index must be a collection name")
+        actual = index_name
+        try:
+            actual = store.list_index_aliases().get(actual, actual)
+        except vector_store.VectorStoreError as exc:
+            raise HTTPException(502, "Cannot verify collection target; refresh and retry") from exc
+        if actual != expected:
+            raise HTTPException(409, "Index target changed; refresh collection details before testing")
+        # Inspect and query the verified physical collection, not a native
+        # alias that could move between the check and the retrieval call.
+        index_name = actual
     index_view = indexes.IndexSettingsView(store, index_name)
     instance_filter = indexes.marqo_instance_filter(user, index_view)
     try:

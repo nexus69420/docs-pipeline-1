@@ -875,6 +875,10 @@ class VectorStore(Protocol):
         """Live index settings."""
         ...
 
+    def get_readonly_settings(self, index: str) -> dict:
+        """Inspect live metadata without loading an embedding model."""
+        ...
+
     def get_stats(self, index: str) -> dict:
         """Live index statistics."""
         ...
@@ -912,6 +916,14 @@ class VectorStore(Protocol):
 
     def list_indexes(self) -> list[Any]:
         """Backend index listing (ops / debug scripts)."""
+        ...
+
+    def list_index_aliases(self) -> dict[str, str]:
+        """Native backend aliases, alias -> physical collection."""
+        ...
+
+    def scoped_record_count(self, index: str, instances: Sequence[str]) -> int | None:
+        """Count authorised records only if live exclusive ownership is verified."""
         ...
 
     def update_documents(self, index: str, records: Sequence[dict]) -> Any:
@@ -1012,6 +1024,9 @@ class MarqoStore:
         except Exception as error:
             raise VectorStoreError(str(error)) from error
 
+    def get_readonly_settings(self, index: str) -> dict:
+        return self.get_settings(index)
+
     def field_names(self, index: str) -> set[str]:
         try:
             return index_field_names(self._index(index))
@@ -1106,6 +1121,14 @@ class MarqoStore:
         if isinstance(payload, dict):
             return list(payload.get("results") or [])
         return list(payload or [])
+
+    def list_index_aliases(self) -> dict[str, str]:
+        # Marqo's index API has no native collection alias concept.
+        return {}
+
+    def scoped_record_count(self, index: str, instances: Sequence[str]) -> int | None:
+        # SQL registration cannot prove exclusive ownership of legacy records.
+        return None
 
     def update_documents(self, index: str, records: Sequence[dict]) -> Any:
         try:

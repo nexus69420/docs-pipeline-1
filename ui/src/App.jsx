@@ -9,6 +9,8 @@ import DocumentsView from './views/DocumentsView'
 import QueueView from './views/QueueView'
 import RunsView from './views/RunsView'
 import IndexesView from './views/IndexesView'
+import IndexDetailView from './views/IndexDetailView'
+import IndexHistoryView from './views/IndexHistoryView'
 import NewDocumentView from './views/NewDocumentView'
 import DocumentOpsView from './views/DocumentOpsView'
 import SearchWorkbenchView from './views/SearchWorkbenchView'
@@ -41,6 +43,8 @@ export default function App() {
         <Route path="/queue" element={<QueueView />} />
         <Route path="/runs" element={<RunsView />} />
         <Route path="/indexes" element={<IndexesView />} />
+        <Route path="/indexes/detail" element={<IndexDetailView />} />
+        <Route path="/indexes/history" element={<IndexHistoryView />} />
         <Route path="/documents/:workflowId" element={<DocumentOpsView />} />
         <Route path="/search" element={<SearchWorkbenchView />} />
         <Route path="/chunks" element={<ChunkExplorerView />} />
