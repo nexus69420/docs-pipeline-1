@@ -910,6 +910,18 @@ class VectorStore(Protocol):
         """Create ``index`` with the given backend settings."""
         ...
 
+    def create_owned_index(self, index: str, token: str, *, on_disk_payload: bool) -> None:
+        """Create a new collection with an atomic operation marker, or fail."""
+        ...
+
+    def index_creation_token(self, index: str) -> str | None:
+        """Read the collection creation marker without touching its contents."""
+        ...
+
+    def ensure_owned_index(self, index: str, token: str, *, on_disk_payload: bool | None = None) -> None:
+        """Finish and verify the passage schema, only for this operation's collection."""
+        ...
+
     def delete_index(self, index: str) -> None:
         """Drop ``index`` and everything in it."""
         ...
@@ -1112,6 +1124,15 @@ class MarqoStore:
 
     def delete_index(self, index: str) -> None:
         self.client().delete_index(index)
+
+    def create_owned_index(self, index: str, token: str, *, on_disk_payload: bool) -> None:
+        raise VectorStoreError("Managed index creation requires Qdrant")
+
+    def index_creation_token(self, index: str) -> str | None:
+        raise VectorStoreError("Managed index creation requires Qdrant")
+
+    def ensure_owned_index(self, index: str, token: str, *, on_disk_payload: bool | None = None) -> None:
+        raise VectorStoreError("Managed index creation requires Qdrant")
 
     def list_indexes(self) -> list[Any]:
         try:

@@ -571,6 +571,7 @@ class QdrantStore:
         settings = {
             "type": "structured",
             "backend": "qdrant",
+            "on_disk_payload": getattr(info.config.params, "on_disk_payload", None),
             "allFields": all_fields,
             "tensorFields": [],
             "vectors": {
@@ -733,6 +734,41 @@ class QdrantStore:
     # -- writes --------------------------------------------------------------
 
     def create_index(self, index: str, settings: dict) -> None:
+        try:
+            self._create_passage_collection(index)
+            self._ensure_payload_indexes(index, strict=False)
+        except Exception as error:
+            raise VectorStoreError(str(error)) from error
+
+    def create_owned_index(self, index: str, token: str, *, on_disk_payload: bool) -> None:
+        try:
+            # The marker is part of atomic collection creation, so a lost
+            # response is distinguishable from someone else's existing index.
+            self._create_passage_collection(index, metadata={"docs_pipeline_creation": token}, on_disk_payload=on_disk_payload)
+        except Exception as error:
+            raise VectorStoreError(str(error)) from error
+
+    def index_creation_token(self, index: str) -> str | None:
+        try:
+            metadata = getattr(self._live_collection_info(index).config, "metadata", None) or {}
+            token = metadata.get("docs_pipeline_creation")
+            return token if isinstance(token, str) else None
+        except Exception as error:
+            raise VectorStoreError(str(error)) from error
+
+    def ensure_owned_index(self, index: str, token: str, *, on_disk_payload: bool | None = None) -> None:
+        if self.index_creation_token(index) != token:
+            raise VectorStoreError("Collection creation marker does not match")
+        if on_disk_payload is not None and getattr(self._live_collection_info(index).config.params, "on_disk_payload", None) != on_disk_payload:
+            raise VectorStoreError("Collection storage setting does not match this request")
+        report = self.describe_index(index)
+        if not report.has_passage_tensor:
+            raise VectorStoreError("Collection vector schema is not compatible with this pipeline")
+        self._ensure_payload_indexes(index, strict=True)
+        if self.describe_index(index).missing_core:
+            raise VectorStoreError("Required payload indexes could not be verified")
+
+    def _create_passage_collection(self, index: str, *, metadata=None, on_disk_payload=None):
         from qdrant_client.http import models as rest
 
         try:
@@ -755,7 +791,16 @@ class QdrantStore:
                         index=rest.SparseIndexParams(on_disk=False),
                     ),
                 },
+                metadata=metadata,
+                on_disk_payload=on_disk_payload,
             )
+        except Exception as error:
+            raise VectorStoreError(str(error)) from error
+
+    def _ensure_payload_indexes(self, index: str, *, strict: bool):
+        from qdrant_client.http import models as rest
+
+        try:
             for field_name, schema in _PAYLOAD_INDEXES:
                 payload_schema = {
                     "keyword": rest.PayloadSchemaType.KEYWORD,
@@ -771,8 +816,10 @@ class QdrantStore:
                         field_schema=payload_schema,
                     )
                 except Exception:
-                    # Index may already exist on recreate races.
-                    pass
+                    if strict:
+                        raise
+                    # Preserve the legacy create contract; managed creation
+                    # above requires every payload index and readback to pass.
         except Exception as error:
             raise VectorStoreError(str(error)) from error
 

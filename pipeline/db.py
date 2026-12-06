@@ -607,6 +607,22 @@ def init_db():
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_indexes_marqo
                 ON tenant_indexes(marqo_index)
             """)
+            _add_column_if_missing(conn, "tenant_indexes", "display_name", "TEXT")
+            _add_column_if_missing(conn, "tenant_indexes", "purpose", "TEXT")
+            _add_column_if_missing(conn, "tenant_indexes", "creation_id", "TEXT")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_index_creation ON tenant_indexes(creation_id) WHERE creation_id IS NOT NULL")
+            conn.execute("""CREATE TABLE IF NOT EXISTS index_creations (
+                id TEXT PRIMARY KEY, instance TEXT NOT NULL, name TEXT NOT NULL,
+                display_name TEXT NOT NULL, purpose TEXT NOT NULL,
+                request_key TEXT NOT NULL, requested_by TEXT NOT NULL,
+                backend TEXT NOT NULL, backend_url TEXT NOT NULL,
+                physical_index TEXT NOT NULL, profile_json TEXT NOT NULL,
+                on_disk_payload INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending', error_message TEXT,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                UNIQUE(instance, request_key), UNIQUE(instance, name),
+                UNIQUE(backend, backend_url, physical_index)
+            )""")
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_tenant_indexes_instance
                 ON tenant_indexes(instance)

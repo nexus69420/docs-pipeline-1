@@ -90,13 +90,14 @@ export default function IndexDetailView() {
   return <div className="p-6 max-w-6xl mx-auto space-y-5">
     <Link to="/indexes" className="text-sm text-primary hover:underline">← All indexes</Link>
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-2xl font-serif font-semibold break-all">{name || 'Index details'}</h1>
+      <h1 className="text-2xl font-serif font-semibold break-all">{row?.registrations.find(r => r.display_name)?.display_name || name || 'Index details'}</h1>
       <Button variant="outline" disabled={loading} onClick={() => setRefresh(v => v + 1)}>Refresh details</Button>
     </div>
     {error && <Notice tone="error">{error}</Notice>}
     {loading && <p role="status">Loading collection details…</p>}
     {row && <>
       <section className="panel p-4 space-y-4">
+        <p className="text-xs text-muted-foreground font-mono break-all">Collection: {row.physical_index}</p>
         <div className="flex flex-wrap gap-3 items-center"><IndexState row={row} /><span className="text-sm text-muted-foreground">{data.backend.toUpperCase()} · {data.connection} · Checked {formatCompactDateTime(data.checked_at)}</span></div>
         <IndexMetrics row={row} />
         {row.live_error && <Notice>{row.live_error}</Notice>}
@@ -112,6 +113,7 @@ export default function IndexDetailView() {
         <h2 className="font-semibold">Registered targets</h2>
         {row.registrations.length ? <ul className="space-y-1 text-sm">{row.registrations.map(r => <li key={`${r.instance}/${r.name}`}>
           {r.instance} / {r.name} {r.is_default ? '· default' : ''} · {r.status} · Stored name: {r.stored_index} · Registered model: {r.embedding_model || 'Not recorded'}
+          {(r.display_name || r.purpose) && <p className="text-muted-foreground">{r.display_name || r.name}{r.purpose ? `: ${r.purpose}` : ''}</p>}
         </li>)}</ul> : <p className="text-sm">{row.ownership === 'history_only' ? 'Historical pipeline records only; no current registration.' : 'Unregistered collection; ownership and purpose unresolved.'}</p>}
         <details><summary className="cursor-pointer text-sm font-medium">Live schema settings (read only)</summary>
           <p className="text-xs text-muted-foreground mt-2">Schema values reported by the backend. Registered model labels do not independently verify which model produced existing vectors.</p>

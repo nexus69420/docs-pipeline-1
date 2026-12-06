@@ -99,6 +99,21 @@ def test_scoped_inventory_count_rejects_foreign_and_missing_tenant_stamps(store)
     assert store.scoped_record_count("vet",["tenant-a","tenant-b"]) is None
 
 
+def test_owned_creation_marker_is_atomic_and_cannot_adopt_existing_index(store):
+    from pipeline.vector_store import VectorStoreError
+
+    store.add_documents("vet", [_record(1)])
+    before = store.client().scroll("vet", with_payload=True, with_vectors=True)[0]
+    with pytest.raises(VectorStoreError):
+        store.create_owned_index("vet", "foreign-operation", on_disk_payload=True)
+    assert store.index_creation_token("vet") is None
+    assert store.client().scroll("vet", with_payload=True, with_vectors=True)[0] == before
+    store.create_owned_index("owned-empty", "owned-operation", on_disk_payload=True)
+    assert store.index_creation_token("owned-empty") == "owned-operation"
+    with pytest.raises(VectorStoreError, match="marker"):
+        store.ensure_owned_index("owned-empty", "foreign-operation")
+
+
 @pytest.mark.parametrize("method", ["TENSOR", "LEXICAL", "HYBRID"])
 def test_search_respects_tenant_and_visibility_filters(store, method):
     records = [_record(1), _record(2), _record(1, workflow="wf-b", instance="tenant-b")]

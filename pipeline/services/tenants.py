@@ -169,4 +169,6 @@ def index_row_response(row: dict) -> dict:
         "is_default": bool(row.get("is_default")),
         "status": row.get("status"),
         "created_at": row.get("created_at"),
+        "display_name": row.get("display_name"),
+        "purpose": row.get("purpose"),
     }

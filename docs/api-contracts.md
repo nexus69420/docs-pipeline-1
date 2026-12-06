@@ -600,6 +600,49 @@ rejects routing drift with 409 before retrieval, and queries the verified
 physical collection. Existing search requests without this field are unchanged.
 Metadata inspection does not load embedding models or modify index settings.
 
+### Managed index creation (Qdrant)
+
+`/indexes/new` creates an **additional empty collection**, with optional display
+name/purpose and a supported metadata-storage choice. It uses the configured
+embedding model and passage schema. It does not copy/ingest documents, change
+defaults, or change prepared-import/chat/voice routing. Selecting or changing a
+default is separate work under #74 / #211.
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/indexes/create-options` | Current backend/model and active tenants where the caller has `pipeline`/`admin`. |
+| `POST` | `/indexes` | Body: `{instance, name, display_name?, purpose?, on_disk_payload?, request_key}`. Explicit tenant, logical name `[a-z0-9_]{1,40}`, and a client-generated UUID request key. Extra fields, arbitrary URLs/models/settings and non-boolean storage flags are rejected. |
+| `GET` | `/indexes/creations` | Up to 50 recent persisted requests for tenants the caller can manage. |
+| `GET` | `/indexes/creations/{id}` | Tenant-scoped receipt; private connection/profile fields are never returned. |
+| `POST` | `/indexes/creations/{id}/retry` | Recheck and finish the same saved operation. Concurrent execution returns 409; completed requests are idempotent. |
+
+These routes require `pipeline`, checked again in the acting tenant. Curators and
+tenant admins can create; viewers and platform-only `master_admin` accounts
+cannot. The tenant must remain active through registration. Creation is currently
+Qdrant-only; the existing legacy tenant-creation API is unchanged.
+
+The server reserves a durable request and an unpredictable physical name before
+backend work. Qdrant collection creation atomically saves an operation marker
+(requires collection metadata support, tested on Qdrant 1.19.1). Retries can finish
+only that marked collection; unowned, nonempty or already registered targets and
+native aliases are blocked. Required payload indexes, vector schema and the
+chosen storage setting must pass readback before SQL publishes a registration.
+Registration, a success receipt and an audit record commit together, without
+changing any existing default or document assignment.
+
+`201` with `status=completed` confirms publication. An uncertain backend/SQL
+outcome returns `202` with a saved `needs_retry` or `blocked` receipt, not an active
+index. A marked backend collection may remain while registration is unconfirmed;
+the UI shows it in recent requests and offers recovery. It never silently deletes
+or adopts collections to recover. Reuse the same request key after an ambiguous
+response; changing inputs for that key returns 409. Backend URL/model/mapping
+drift blocks retries rather than redirecting them. Credentials stay server-side.
+
+`index_creations` and index display/purpose/creation-ID fields are additive SQLite
+state. API instances must share the existing SQLite volume and its POSIX lock
+directory (`.<database-name>-index-locks`); no SQL writer transaction is held over
+a backend call. Listing receipts is read-only and never retries operations.
+
 ---
 
 ## 11. Audit & settings (adjacent)

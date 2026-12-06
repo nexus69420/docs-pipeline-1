@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Database, RefreshCcw } from 'lucide-react'
+import { Database, Plus, RefreshCcw } from 'lucide-react'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Notice } from '../components/Notice'
@@ -42,9 +42,12 @@ export default function IndexesView() {
         <h1 className="text-2xl font-serif font-semibold">Indexes</h1>
         <p className="text-sm text-muted-foreground mt-1">Collections on the configured pipeline connection</p>
       </div>
+      <div className="flex flex-wrap gap-2">
+      {hasPermission('pipeline') && <Button asChild><Link to="/indexes/new"><Plus className="h-4 w-4 mr-2" />Add index</Link></Button>}
       <Button variant="outline" disabled={loading} onClick={() => setRefresh(v => v + 1)}>
         <RefreshCcw className="h-4 w-4 mr-2" />Refresh
       </Button>
+      </div>
     </div>
     {error && <Notice tone="error">{error}</Notice>}
     {loading && <p role="status">Loading index inventory…</p>}
@@ -63,13 +66,15 @@ export default function IndexesView() {
           <div className="flex flex-wrap items-start justify-between gap-2">
             <h2 className="font-mono text-sm font-semibold break-all flex items-start gap-2">
               <Database className="h-4 w-4 shrink-0 mt-0.5" />
-              <Link className="text-primary hover:underline" to={`/indexes/detail?name=${encodeURIComponent(row.physical_index)}`}>{row.physical_index}</Link>
+              <Link className="text-primary hover:underline" to={`/indexes/detail?name=${encodeURIComponent(row.physical_index)}`}>{row.registrations.find(r => r.display_name)?.display_name || row.physical_index}</Link>
             </h2>
             <IndexState row={row} />
           </div>
           <IndexMetrics row={row} />
           <div className="text-xs text-muted-foreground space-y-1 break-words">
+            <p className="font-mono break-all">Collection: {row.physical_index}</p>
             <p>Registered targets: {row.registrations.map(r => `${r.instance} / ${r.name}`).join(', ') || 'None'}</p>
+            {row.registrations.filter(r => r.display_name || r.purpose).map(r => <p key={`${r.instance}/${r.name}`}>{r.display_name || r.name}{r.purpose ? `: ${r.purpose}` : ''}</p>)}
             <p>Stored pipeline names: {row.aliases.join(', ') || 'None'}</p>
             <p>Known usage: {row.usage.join('; ') || 'No configured usage found in this pipeline'}</p>
             {row.ownership === 'unregistered' && <p>Unregistered collection — ownership and purpose unresolved.</p>}
@@ -82,7 +87,7 @@ export default function IndexesView() {
       </div>
       {!rows.length && <div className="panel p-8 text-center">{filter ? 'No visible collections match this filter.' : 'No registered indexes or index history in your scope.'}</div>}
       {hasPermission('pipeline') && <p className="text-xs text-muted-foreground">
-        <Link className="text-primary hover:underline" to="/indexes/history">Existing reindex controls</Link> use SQL history names. Collection creation, editing and deletion will be handled separately.
+        <Link className="text-primary hover:underline" to="/indexes/history">Existing reindex controls</Link> use SQL history names. Collection editing and deletion will be handled separately.
       </p>}
     </>}
   </div>

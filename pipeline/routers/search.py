@@ -1,14 +1,43 @@
 """Marqo search, index views, search settings and taxonomy."""
 
-from fastapi import APIRouter, HTTPException, Header, Query
+from fastapi import APIRouter, HTTPException, Header, Query, Response
 from typing import Optional
 from .. import db, vector_store
 from ..auth.deps import RequirePipeline, RequirePlatformAdmin, RequireSearch
 from ..auth.tenancy import assert_instance_access
 from ..models import SearchSettings, SearchSettingsUpdate, SettingsAuditResponse
 from ..services import access, indexes, search as search_service
+from ..services import index_creation
 
 router = APIRouter()
+
+
+@router.get("/indexes/create-options")
+def get_index_create_options(user: RequirePipeline):
+    return index_creation.options(user)
+
+
+@router.get("/indexes/creations")
+def list_index_creations(user: RequirePipeline):
+    return index_creation.recent(user)
+
+
+@router.get("/indexes/creations/{operation_id}")
+def get_index_creation(operation_id: str, user: RequirePipeline):
+    return index_creation.public(index_creation.visible(operation_id, user))
+
+
+@router.post("/indexes", status_code=201)
+def create_managed_index(payload: index_creation.CreateIndex, response: Response, user: RequirePipeline):
+    result = index_creation.create(payload, user)
+    if result["status"] != "completed":
+        response.status_code = 202
+    return result
+
+
+@router.post("/indexes/creations/{operation_id}/retry")
+def retry_index_creation(operation_id: str, user: RequirePipeline):
+    return index_creation.resume(operation_id, user)
 
 
 @router.get("/indexes")

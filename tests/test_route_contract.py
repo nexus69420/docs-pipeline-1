@@ -69,6 +69,8 @@ LITERAL_ROUTES: list[tuple[str, str, str]] = [
     ("GET", "/marqo/indexes/summary", "get_marqo_indexes_summary"),
     ("GET", "/indexes", "get_index_inventory"),
     ("GET", "/indexes/detail", "get_index_detail"),
+    ("GET", "/indexes/create-options", "get_index_create_options"),
+    ("GET", "/indexes/creations", "list_index_creations"),
     ("POST", "/tenants/reconcile", "reconcile_tenants_route"),
     ("GET", "/tenants", "list_tenants_route"),
     ("POST", "/tenants", "create_tenant_route"),
@@ -148,6 +150,7 @@ TIERS: dict[Any, tuple[str, Permission | None]] = {
 # Path-parameter values for the live request. The resources do not exist: a tier
 # must reject during dependency resolution, before the handler looks anything up.
 PATH_PARAMS = {
+    "operation_id": "creation-guard",
     "workflow_id": "wf-guard",
     "artifact_id": "1",
     "page_num": "1",
@@ -231,6 +234,11 @@ ROUTE_TIERS: list[tuple[str, str, Any]] = [
     ('GET', '/marqo/indexes/summary', RequireSearch),
     ('GET', '/indexes', RequireSearch),
     ('GET', '/indexes/detail', RequireSearch),
+    ('GET', '/indexes/create-options', RequirePipeline),
+    ('GET', '/indexes/creations', RequirePipeline),
+    ('GET', '/indexes/creations/{operation_id}', RequirePipeline),
+    ('POST', '/indexes', RequirePipeline),
+    ('POST', '/indexes/creations/{operation_id}/retry', RequirePipeline),
     ('POST', '/marqo/search', RequireSearch),
     ('GET', '/admin/index/schema', RequirePlatformAdmin),
     ('POST', '/admin/index/create', RequirePlatformAdmin),

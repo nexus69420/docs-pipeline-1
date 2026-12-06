@@ -21,6 +21,8 @@ def _safe_settings(settings):
     # Return a deliberately small schema view, never arbitrary backend settings
     # or registry settings_json (which can contain connection credentials).
     result = {key: settings[key] for key in ("type", "model") if isinstance(settings.get(key), str)}
+    if isinstance(settings.get("on_disk_payload"), bool):
+        result["on_disk_payload"] = settings["on_disk_payload"]
     for key, fields in {
         "dense": ("name", "size", "distance", "multivector_comparator"),
         "sparse": ("name", "present", "modifier", "idf"),
@@ -103,6 +105,7 @@ def read_inventory(user, *, target=None, limit=50, offset=0, query=""):
             "instance": tenant, "name": r["name"], "stored_index": r["marqo_index"],
             "is_default": bool(r["is_default"]), "status": r["status"],
             "embedding_model": r["embedding_model"],
+            "display_name": r["display_name"], "purpose": r["purpose"],
         })
         if r["is_default"]:
             row["usage"].append(f"{tenant}: default ingestion and tenant search")
