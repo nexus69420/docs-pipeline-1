@@ -418,17 +418,21 @@ def test_qdrant_resolved_name_access_and_settings_preserve_owner(db_connection, 
 
 
 
-def test_qdrant_provision_and_delete_use_mapped_collection(db_connection, monkeypatch):
+def test_qdrant_provision_maps_collection_and_refuses_unpreviewed_delete(db_connection, monkeypatch):
     monkeypatch.setenv("VECTOR_STORE_BACKEND", "qdrant")
     monkeypatch.setenv("QDRANT_INDEX_MAP", "t-tenant-a-vet=vet-shadow")
     store = MagicMock()
+    store.url = "http://qdrant.invalid:6333"
+    store.list_index_aliases.return_value = {}
     store.index_exists.return_value = False
     monkeypatch.setattr(vector_store, "get_vector_store", lambda: store)
     asyncio.run(tenant_routes.create_tenant_index("tenant-a", {"name": "vet"}, member("tenant-a", "admin")))
     assert db_mod.get_index("tenant-a", "vet")["marqo_index"] == "t-tenant-a-vet"
+    assert not db_mod.get_index("tenant-a", "vet")["is_default"]
     assert store.create_index.call_args.args[0] == "vet-shadow"
-    asyncio.run(tenant_routes.delete_tenant_index("tenant-a", "vet", member("tenant-a", "admin"), force=True))
-    store.delete_index.assert_called_once_with("vet-shadow")
+    assert http_status(lambda: asyncio.run(tenant_routes.delete_tenant_index("tenant-a", "vet", member("tenant-a", "admin"), force=True))) == 409
+    store.delete_index.assert_not_called()
+    assert db_mod.get_index("tenant-a", "vet")
 
 
 @pytest.mark.parametrize("method", ["settings", "stats"])

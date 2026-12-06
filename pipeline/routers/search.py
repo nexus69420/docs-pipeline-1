@@ -7,9 +7,39 @@ from ..auth.deps import RequirePipeline, RequirePlatformAdmin, RequireSearch
 from ..auth.tenancy import assert_instance_access
 from ..models import SearchSettings, SearchSettingsUpdate, SettingsAuditResponse
 from ..services import access, indexes, search as search_service
-from ..services import index_creation
+from ..services import index_creation, index_management
 
 router = APIRouter()
+
+
+@router.get("/indexes/search-targets")
+def get_index_search_targets(user: RequireSearch):
+    return index_management.search_targets(user)
+
+
+@router.get("/tenants/{instance}/indexes/{name}/management")
+def get_index_management(instance: str, name: str, user: RequireSearch):
+    return index_management.controls(instance,name,user)
+
+
+@router.post("/tenants/{instance}/indexes/{name}/management/preview")
+def preview_index_change(instance: str, name: str, payload: index_management.Change, user: RequirePipeline):
+    return index_management.preview(instance,name,payload,user)
+
+
+@router.get("/indexes/operations/{operation_id}")
+def get_index_operation(operation_id: str, user: RequirePipeline):
+    return index_management.public(index_management.visible(operation_id,user))
+
+
+@router.post("/indexes/operations/{operation_id}/confirm")
+def confirm_index_operation(operation_id: str, payload: index_management.Confirm, user: RequirePipeline):
+    return index_management.execute(operation_id,payload,user)
+
+
+@router.post("/indexes/operations/{operation_id}/refresh-preview")
+def refresh_index_operation(operation_id: str, user: RequirePipeline):
+    return index_management.recheck(operation_id,user)
 
 
 @router.get("/indexes/create-options")

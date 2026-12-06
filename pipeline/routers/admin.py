@@ -203,7 +203,8 @@ async def create_marqo_index(
     management lives under ``/tenants/{instance}/indexes*``.
     """
     _ = user
-    store = vector_store.get_vector_store()
+    from ..index_locks import guard_store
+    store = guard_store(vector_store.get_vector_store())
     settings = vector_store.passage_index_settings()
     index_exists = store.index_exists(index_name)
 
@@ -215,6 +216,8 @@ async def create_marqo_index(
         }
 
     if index_exists and recreate_if_exists:
+        if vector_store.vector_store_backend() == "qdrant":
+            raise HTTPException(409,"Qdrant replacement requires guarded index management; raw recreation is disabled")
         store.delete_index(index_name)
 
     store.create_index(index_name, settings)

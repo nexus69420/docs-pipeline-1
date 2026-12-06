@@ -87,7 +87,7 @@ export default function IndexesView() {
       </div>
       {!rows.length && <div className="panel p-8 text-center">{filter ? 'No visible collections match this filter.' : 'No registered indexes or index history in your scope.'}</div>}
       {hasPermission('pipeline') && <p className="text-xs text-muted-foreground">
-        <Link className="text-primary hover:underline" to="/indexes/history">Existing reindex controls</Link> use SQL history names. Collection editing and deletion will be handled separately.
+        <Link className="text-primary hover:underline" to="/indexes/history">Existing reindex controls</Link> use SQL history names. Open collection details for supported editing and removal actions.
       </p>}
     </>}
   </div>

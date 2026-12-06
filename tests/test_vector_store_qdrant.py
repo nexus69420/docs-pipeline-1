@@ -526,3 +526,18 @@ def test_cursor_scan_rejects_nonadvancing_cursor():
             return [SimpleNamespace(id="a", payload={"record_id": "a"})], "same"
     with pytest.raises(VectorStoreError, match="cursor did not advance"):
         search_all_hits(QdrantStore(client=Client()), "idx", None, ["doc_id"])
+
+
+def test_management_inspection_refuses_repeating_cursor_cycles():
+    from types import SimpleNamespace
+    from pipeline.vector_store_qdrant import QdrantStore
+    from pipeline.vector_store import VectorStoreError
+
+    class Client:
+        def __init__(self): self.cursors=iter(["a","b","a"])
+        def scroll(self,*args,**kwargs):
+            assert kwargs["with_vectors"] is False
+            return [SimpleNamespace(id="point",payload={"instance":"a"})],next(self.cursors)
+
+    with pytest.raises(VectorStoreError,match="pagination did not advance"):
+        QdrantStore(client=Client()).inspect_collection("idx","a")

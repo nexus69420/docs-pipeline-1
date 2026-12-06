@@ -5,7 +5,7 @@ from typing import Optional
 
 from fastapi import HTTPException
 
-from .. import db, keycloak_admin
+from .. import db, keycloak_admin, vector_store
 from ..auth.models import AuthUser
 from ..auth.permissions import Permission
 from ..keycloak_admin import KeycloakAdminError, KeycloakAdminUnconfigured
@@ -77,7 +77,7 @@ def adopt_existing_tenant(
     db.create_tenant_row(instance, display_name=display_name or instance)
 
     default_row = existing_default or db.get_default_index(instance)
-    if default_row is None:
+    if default_row is None and vector_store.vector_store_backend() != "qdrant":
         default_marqo_index = indexes.new_marqo_index_name(instance, "default")
         if db.get_index_by_marqo_index(default_marqo_index):
             raise HTTPException(409, f"Physical index '{default_marqo_index}' already registered")
@@ -95,6 +95,8 @@ def adopt_existing_tenant(
         )
 
     keycloak_result, warning = provision_tenant_identity(instance, display_name)
+    if default_row is None:
+        warning = "; ".join(filter(None,[warning,"No default was selected; a tenant admin must promote a verified destination from Indexes"]))
     response = {
         "tenant": db.get_tenant(instance),
         "default_index": index_row_response(default_row) if default_row else None,

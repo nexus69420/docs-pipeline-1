@@ -768,6 +768,60 @@ class QdrantStore:
         if self.describe_index(index).missing_core:
             raise VectorStoreError("Required payload indexes could not be verified")
 
+    def inspect_collection(self, index: str, instance: str) -> dict:
+        import hashlib
+        import json
+
+        try:
+            digests, workflows = [], {}
+            own = total = 0
+            offset = None
+            seen_offsets = set()
+            while True:
+                points, next_offset = self.client().scroll(index, limit=256, offset=offset, with_payload=True, with_vectors=False)
+                for point in points:
+                    payload = dict(point.payload or {})
+                    total += 1
+                    if payload.get("instance") == instance:
+                        own += 1
+                        workflow = str(payload.get("workflow_id") or "")
+                        workflows[workflow] = workflows.get(workflow, 0) + 1
+                    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+                    digests.append((str(point.id), digest))
+                if next_offset is None:
+                    break
+                if next_offset in seen_offsets:
+                    raise ValueError("Backend pagination did not advance")
+                seen_offsets.add(next_offset)
+                offset = next_offset
+            return {"config": self._live_collection_info(index).config.model_dump(mode="json"),
+                    "records": total, "own_records": own, "workflows": workflows,
+                    "payload_hash": hashlib.sha256(json.dumps(sorted(digests)).encode()).hexdigest()}
+        except Exception as error:
+            raise VectorStoreError(str(error)) from error
+
+    def update_owned_storage(self, index: str, token: str, on_disk_payload: bool) -> None:
+        from qdrant_client.http import models as rest
+
+        try:
+            if self.index_creation_token(index) != token:
+                raise ValueError("Collection creation marker does not match")
+            self.client().update_collection(index, collection_params=rest.CollectionParamsDiff(on_disk_payload=on_disk_payload))
+            if self.get_readonly_settings(index).get("on_disk_payload") != on_disk_payload:
+                raise ValueError("Storage setting readback did not match")
+        except Exception as error:
+            raise VectorStoreError(str(error)) from error
+
+    def delete_owned_index(self, index: str, token: str) -> None:
+        try:
+            if self.index_creation_token(index) != token:
+                raise ValueError("Collection creation marker does not match")
+            self.client().delete_collection(index)
+            if self.index_exists(index):
+                raise ValueError("Collection deletion was not confirmed")
+        except Exception as error:
+            raise VectorStoreError(str(error)) from error
+
     def _create_passage_collection(self, index: str, *, metadata=None, on_disk_payload=None):
         from qdrant_client.http import models as rest
 

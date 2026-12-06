@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Code, RotateCcw, Search as SearchIcon, Sliders, AlertCircle } from 'lucide-react'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Skeleton } from '../components/ui/skeleton'
+import { Notice } from '../components/Notice'
 import {
   DEFAULT_SEARCH_SETTINGS,
   fetchJson,
@@ -31,13 +32,31 @@ export default function SearchWorkbenchView() {
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState(null)
   const [candidates, setCandidates] = useState([])
+  const [targets,setTargets] = useState([])
+  const [targetKey,setTargetKey] = useState('')
+  const [canCustom,setCanCustom] = useState(false)
+  const [targetsLoading,setTargetsLoading] = useState(true)
+  const searchRequest=useRef(null)
+  const selectedTarget=targets.find(t=>`${t.instance}/${t.index}`===targetKey)
 
   const tagOptions = React.useMemo(() => flattenDomainTaxonomy(taxonomy), [taxonomy])
 
   useEffect(() => {
     fetchSettings()
     fetchJson('/taxonomy/domain-tags').then(setTaxonomy).catch(() => setTaxonomy({ domains: {} }))
+    const controller=new AbortController()
+    fetchJson('/indexes/search-targets',{signal:controller.signal}).then(data=>{
+      if(controller.signal.aborted) return
+      if(!data || !Array.isArray(data.targets) || typeof data.can_custom!=='boolean') throw new Error('Registered search targets could not be confirmed.')
+      setTargets(data.targets);setCanCustom(data.can_custom)
+      const initial=data.targets.find(t=>t.is_default)||data.targets[0]
+      setTargetKey(data.can_custom?'__custom__':initial?`${initial.instance}/${initial.index}`:'')
+    }).catch(err=>{if(!controller.signal.aborted) setSearchError(err.message)})
+      .finally(()=>{if(!controller.signal.aborted) setTargetsLoading(false)})
+    return ()=>{controller.abort();searchRequest.current?.abort()}
   }, [])
+
+  useEffect(()=>{searchRequest.current?.abort();setSearching(false);setResults([]);setCandidates([]);setSearched(false)},[targetKey])
 
   async function fetchSettings() {
     try {
@@ -49,16 +68,20 @@ export default function SearchWorkbenchView() {
   }
 
   async function handleSearch() {
-    if (!query.trim()) return
+    if (!query.trim() || targetsLoading || (selectedTarget && !selectedTarget.physical_index) || (!selectedTarget && !canCustom)) return
+    searchRequest.current?.abort()
+    const controller=new AbortController();searchRequest.current=controller
     try {
       setSearching(true)
       setSearchError(null)
       const data = await fetchJson('/marqo/search', {
         method: 'POST',
+        signal:controller.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           query,
-          index_name: settings.indexName,
+          ...(selectedTarget?{instance:selectedTarget.instance,index:selectedTarget.index,
+            ...(selectedTarget.physical_index?{expected_physical_index:selectedTarget.physical_index}:{})}:{index_name:settings.indexName}),
           search_mode: settings.searchMethod,
           top_k: settings.limit,
           candidate_cap: settings.candidateCap,
@@ -76,13 +99,14 @@ export default function SearchWorkbenchView() {
           domain_tags: selectedTags,
         })
       })
+      if(controller.signal.aborted) return
       setResults(data.hits || [])
       setCandidates(data.raw_hits || data.candidates || [])
       setSearched(true)
     } catch (err) {
-      setSearchError(err.message)
+      if(!controller.signal.aborted) setSearchError(err.message)
     } finally {
-      setSearching(false)
+      if(!controller.signal.aborted) setSearching(false)
     }
   }
 
@@ -110,6 +134,13 @@ export default function SearchWorkbenchView() {
       </div>
 
       <div className="panel p-4 space-y-3">
+        <label className="block text-sm font-medium">Search target
+          <select aria-label="Workbench search target" className="block mt-1 w-full bg-background border border-border rounded p-2" disabled={targetsLoading||searching} value={targetKey} onChange={e=>setTargetKey(e.target.value)}>
+            {canCustom && <option value="__custom__">Configured custom physical target</option>}
+            {!canCustom && !targets.length && <option value="">No registered search target available</option>}
+            {targets.map(t=><option key={`${t.instance}/${t.index}`} value={`${t.instance}/${t.index}`}>{t.instance} / {t.label}{t.is_default?' — tenant default':''}</option>)}
+          </select>
+        </label>
         <div className="flex gap-2">
           <div className="relative flex-1">
             <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -121,10 +152,11 @@ export default function SearchWorkbenchView() {
               className="pl-9 h-11"
             />
           </div>
-          <Button onClick={handleSearch} className="h-11 px-6" disabled={searching}>
+          <Button onClick={handleSearch} className="h-11 px-6" disabled={searching||targetsLoading||(selectedTarget&&!selectedTarget.physical_index)||(!selectedTarget&&!canCustom)}>
             {searching ? 'Searching...' : 'Search'}
           </Button>
         </div>
+        {selectedTarget && !selectedTarget.physical_index && <Notice>Selected collection could not be verified. Refresh before searching.</Notice>}
 
         <div className="flex items-center justify-between">
           <button
@@ -210,7 +242,7 @@ export default function SearchWorkbenchView() {
               </div>
               <div>
                 <label className="text-xs text-muted-foreground block mb-1">Index</label>
-                <Input value={settings.indexName} onChange={e => update('indexName', e.target.value)} className="h-8" />
+                <Input value={selectedTarget?(selectedTarget.physical_index||'Collection not verified'):settings.indexName} readOnly={Boolean(selectedTarget)||!canCustom} onChange={e => update('indexName', e.target.value)} className="h-8" />
               </div>
               <div>
                 <label className="text-xs text-muted-foreground block mb-1">efSearch</label>
@@ -407,7 +439,7 @@ export default function SearchWorkbenchView() {
           <SearchIcon className="h-10 w-10 mx-auto mb-3 opacity-30" />
           <p className="text-sm">Enter a query to search the pipeline index</p>
           <p className="text-xs mt-1 text-muted-foreground/70">
-            Using <strong>{settings.searchMethod}</strong> on <strong>{settings.indexName}</strong>
+            Using <strong>{settings.searchMethod}</strong> on <strong>{selectedTarget?`${selectedTarget.instance} / ${selectedTarget.index}`:settings.indexName}</strong>
           </p>
         </div>
       )}

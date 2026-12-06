@@ -52,6 +52,10 @@ class LiveFingerprintConflict(Exception):
         )
 
 
+class IndexUnavailable(ValueError):
+    """An explicitly retired or in-progress index binding cannot be reused."""
+
+
 def _backfill_live_fingerprints(conn: sqlite3.Connection) -> None:
     """Claim one winner per live tenant+hash. INSERT OR IGNORE keeps the first
     row in preferred order (completed, then non-failed, then oldest)."""
@@ -623,6 +627,22 @@ def init_db():
                 UNIQUE(instance, request_key), UNIQUE(instance, name),
                 UNIQUE(backend, backend_url, physical_index)
             )""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS index_operations (
+                id TEXT PRIMARY KEY, instance TEXT NOT NULL, name TEXT NOT NULL,
+                action TEXT NOT NULL, actor TEXT NOT NULL, payload_json TEXT NOT NULL,
+                backend TEXT NOT NULL, backend_url TEXT NOT NULL, physical_index TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'checking', baseline_json TEXT,
+                impact_json TEXT, error_message TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            )""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS index_tombstones (
+                backend TEXT NOT NULL, backend_url TEXT NOT NULL, physical_index TEXT NOT NULL,
+                operation_id TEXT NOT NULL, status TEXT NOT NULL,
+                PRIMARY KEY(backend, backend_url, physical_index)
+            )""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS index_retired_bindings (
+                instance TEXT NOT NULL, name TEXT NOT NULL, operation_id TEXT NOT NULL,
+                PRIMARY KEY(instance, name)
+            )""")
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_tenant_indexes_instance
                 ON tenant_indexes(instance)
@@ -709,6 +729,19 @@ def init_db():
 # =============================================================================
 
 
+def _assert_binding_available(conn, instance, name):
+    if conn.execute("SELECT 1 FROM index_retired_bindings WHERE instance = ? AND name = ?", (instance, name)).fetchone():
+        raise IndexUnavailable("This index name is retired; select an active index")
+    row = conn.execute("SELECT status FROM tenant_indexes WHERE instance = ? AND name = ?", (instance, name)).fetchone()
+    if row and row["status"] != "active":
+        raise IndexUnavailable("This index is unavailable while its management operation is unresolved")
+
+
+def assert_index_binding_available(instance, name):
+    with get_connection() as conn:
+        _assert_binding_available(conn, normalize_instance(instance), (name or "default").strip().lower())
+
+
 def ensure_tenant_default_index(instance: str, name: Optional[str] = None) -> str:
     """Provision (idempotently) and return the physical Marqo index for THIS
     tenant's OWN default (or named) index.
@@ -730,6 +763,13 @@ def ensure_tenant_default_index(instance: str, name: Optional[str] = None) -> st
     An already-registered (instance, name) is returned unchanged (idempotent).
     """
     inst = normalize_instance(instance)
+    if vector_store_backend() == "qdrant" and not name:
+        current = get_default_index(inst)
+        if current:
+            assert_index_binding_available(inst,current["name"])
+            return current["marqo_index"]
+        if list_indexes(inst):
+            raise IndexUnavailable("Select an explicit active index or ask a tenant admin to promote a verified default")
     logical = (name or "").strip().lower() or "default"
     if not is_valid_logical_index_name(logical):
         # A malformed logical name can never alias another tenant's physical index;
@@ -738,6 +778,7 @@ def ensure_tenant_default_index(instance: str, name: Optional[str] = None) -> st
         # naming RULE is shared (``pipeline.vector_store``); the reaction is not.
         logical = "default"
 
+    assert_index_binding_available(inst, logical)
     existing = get_index(inst, logical)
     if existing:
         return existing["marqo_index"]
@@ -751,7 +792,7 @@ def ensure_tenant_default_index(instance: str, name: Optional[str] = None) -> st
         instance=inst,
         name=logical,
         marqo_index=physical,
-        is_default=(logical == "default"),
+        is_default=(logical == "default" and (vector_store_backend() != "qdrant" or not list_indexes(inst))),
     )
     return physical
 
@@ -926,6 +967,7 @@ def create_index_row(
     now = datetime.utcnow().isoformat()
     with _db_lock:
         with get_connection() as conn:
+            _assert_binding_available(conn, tenant_id, idx_name)
             if is_default:
                 # Only one default per tenant.
                 conn.execute(
@@ -972,7 +1014,7 @@ def resolve_marqo_index(instance: str, name: Optional[str] = None) -> Optional[s
         row = get_index(instance, name)
     else:
         row = get_default_index(instance)
-    return row["marqo_index"] if row else None
+    return row["marqo_index"] if row and row.get("status") == "active" else None
 
 
 def resolve_ingest_index_name(
@@ -990,12 +1032,16 @@ def resolve_ingest_index_name(
     only when that physical name is registered to the *same* tenant as the
     document. Cross-tenant requests fall through to the registry path.
     """
+    if logical_index:
+        assert_index_binding_available(instance, logical_index)
     requested = (requested_index_name or "").strip()
     if requested:
         owner = get_index_by_backend_name(requested)
         doc_instance = normalize_instance(instance)
         owner_instance = ((owner or {}).get("instance") or "").strip().lower()
         if owner and owner_instance == doc_instance:
+            if owner.get("status") != "active":
+                raise IndexUnavailable("The requested index has an unresolved management operation")
             return resolve_backend_index(owner["marqo_index"]) or owner["marqo_index"]
 
     resolved = resolve_marqo_index(instance, logical_index)
@@ -1058,7 +1104,7 @@ def _seed_tenant_indexes(conn: sqlite3.Connection) -> None:
     change: default tenant -> default index -> existing physical index.
     """
     existing = conn.execute("SELECT 1 FROM tenant_indexes LIMIT 1").fetchone()
-    if existing:
+    if existing or conn.execute("SELECT 1 FROM index_retired_bindings LIMIT 1").fetchone():
         return
     conn.execute(
         """
@@ -1500,6 +1546,8 @@ def upsert_document(
                 ))
             else:
                 try:
+                    if index_value:
+                        _assert_binding_available(conn, instance_value, index_value)
                     _claim_live_fingerprint_on_conn(
                         conn, instance_value, source_file_fingerprint, workflow_id
                     )

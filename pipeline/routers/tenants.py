@@ -40,6 +40,7 @@ async def create_tenant_index(instance: str, payload: dict, user: CurrentUser):
         raise HTTPException(400, "name is required")
     if not vector_store.is_valid_logical_index_name(name):
         raise HTTPException(400, "name must match ^[a-z0-9_]{1,40}$ (letters, digits, _ only)")
+    db.assert_index_binding_available(inst,name)
     if db.get_index(inst, name):
         raise HTTPException(409, f"Index '{name}' already exists for tenant")
 
@@ -63,7 +64,7 @@ async def create_tenant_index(instance: str, payload: dict, user: CurrentUser):
         marqo_index=marqo_index,
         embedding_model=embedding_model,
         settings_json=json.dumps(settings_override) if settings_override else None,
-        is_default=is_first,
+        is_default=is_first and vector_store.vector_store_backend() != "qdrant",
     )
     return tenants.index_row_response(row)
 
@@ -97,6 +98,9 @@ async def delete_tenant_index(
     row = db.get_index(inst, name)
     if not row:
         raise HTTPException(404, "Index not found")
+
+    if vector_store.vector_store_backend() == "qdrant":
+        raise HTTPException(409,"Qdrant removal requires a verified management preview and confirmation; force deletion is not supported")
 
     index_rows = db.list_indexes(inst)
     is_last = len(index_rows) <= 1
@@ -621,6 +625,9 @@ async def delete_tenant_route(
         raise HTTPException(404, "Tenant not found")
     if not confirm:
         raise HTTPException(400, "Destructive delete requires ?confirm=true")
+
+    if vector_store.vector_store_backend() == "qdrant" and db.list_indexes(inst):
+        raise HTTPException(409,"Remove tenant indexes through their guarded management flow before removing the tenant registry")
 
     # TODO(keycloak-org): remove the Keycloak Organization (members + roles) via
     # the KC Admin API. Out of scope here; the provisioning script owns KC orgs.

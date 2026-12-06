@@ -303,3 +303,16 @@ def test_legacy_backend_is_not_silently_used(setup, monkeypatch):
     assert creation.options(user)["enabled"] is False
     assert http_status(lambda: creation.create(payload(), user)) == 409
     assert not store.creates
+
+
+def test_retired_name_cannot_publish_a_previously_reserved_creation(setup):
+    db,store,user=setup
+    store.fail="lost_response"
+    request=payload()
+    saved=creation.create(request,user)
+    assert saved["status"]=="needs_retry"
+    with db.get_connection() as c,c:
+        c.execute("INSERT INTO index_retired_bindings VALUES ('a','testing','other-operation')")
+    assert creation.resume(saved["id"],user)["status"]=="blocked"
+    assert db.get_index("a","testing") is None
+    assert http_status(lambda:creation.create(payload(),user))==409

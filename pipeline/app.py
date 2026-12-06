@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
@@ -134,6 +135,11 @@ app.add_middleware(
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+@app.exception_handler(db.IndexUnavailable)
+async def unavailable_index_handler(request, exc):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 __all__ = ["app", "lifespan", "limiter"]
 

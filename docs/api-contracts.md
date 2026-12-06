@@ -592,6 +592,12 @@ when a restricted caller's exclusive ownership cannot be established. Only the
 existing data-unrestricted local operator can discover unregistered collections;
 a realm `master_admin` does not acquire tenant data access. This covers the
 configured backend connection, not every external backend or chat/voice consumer.
+For restricted Qdrant callers, a live tenant-stamp check also rejects untracked
+foreign or unstamped records before exposing collection metadata. Returned counts
+use the authorised tenant filter, so a concurrent foreign insert cannot leak
+through a later global count. Legacy backends without this proof withhold global
+metadata. Configured physical search/backend defaults are labelled alongside
+tenant and prepared-import defaults.
 
 Collection detail search uses the existing `/marqo/search` endpoint with an
 explicit authorised `instance`/logical `index` and optional
@@ -599,14 +605,17 @@ explicit authorised `instance`/logical `index` and optional
 rejects routing drift with 409 before retrieval, and queries the verified
 physical collection. Existing search requests without this field are unchanged.
 Metadata inspection does not load embedding models or modify index settings.
+Alias resolution is rechecked even when the stored name matches the expected
+physical name: a deleted collection name may have been reused as an alias. The
+workbench disables search when a registered destination cannot be verified.
 
 ### Managed index creation (Qdrant)
 
 `/indexes/new` creates an **additional empty collection**, with optional display
 name/purpose and a supported metadata-storage choice. It uses the configured
 embedding model and passage schema. It does not copy/ingest documents, change
-defaults, or change prepared-import/chat/voice routing. Selecting or changing a
-default is separate work under #74 / #211.
+defaults, or change prepared-import/chat/voice routing. Changing the tenant
+default uses the separate verified management flow below.
 
 | Method | Path | Notes |
 |---|---|---|
@@ -619,7 +628,8 @@ default is separate work under #74 / #211.
 These routes require `pipeline`, checked again in the acting tenant. Curators and
 tenant admins can create; viewers and platform-only `master_admin` accounts
 cannot. The tenant must remain active through registration. Creation is currently
-Qdrant-only; the existing legacy tenant-creation API is unchanged.
+Qdrant-only; fresh-tenant bootstrap remains separate, and existing-tenant default
+selection uses the verified management flow below.
 
 The server reserves a durable request and an unpredictable physical name before
 backend work. Qdrant collection creation atomically saves an operation marker
@@ -642,6 +652,85 @@ drift blocks retries rather than redirecting them. Credentials stay server-side.
 state. API instances must share the existing SQLite volume and its POSIX lock
 directory (`.<database-name>-index-locks`); no SQL writer transaction is held over
 a backend call. Listing receipts is read-only and never retries operations.
+
+Creation receipts remain historical after removal. `registration_active=false`
+means the original creation completed but its registration is no longer active;
+retrying that completed request does not recreate it.
+
+### Previewed index editing and removal (Qdrant)
+
+The collection detail page manages an explicit tenant/logical registration.
+Display name and purpose are editable; the supported physical setting is
+`on_disk_payload`. Embedding models, vector layouts, backend URLs and physical
+names cannot be changed here. A different model requires a separately rebuilt
+and verified collection.
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/indexes/search-targets` | Search-enabled tenant registrations and their verified physical destinations. The workbench initially selects a tenant default; only the existing unrestricted operator can enter a custom physical target. |
+| `GET` | `/tenants/{instance}/indexes/{name}/management` | Exact acting-tenant edit/admin capabilities and up to 25 saved operation receipts. Viewers receive read-only controls. |
+| `POST` | `/tenants/{instance}/indexes/{name}/management/preview` | Body: `{action, display_name?, purpose?, on_disk_payload?}`. Actions: `edit`, `set_default`, `unregister`, `delete`. Edit fields cannot be combined with another action. Extra fields and non-boolean storage flags are rejected. |
+| `GET` | `/indexes/operations/{id}` | Tenant-scoped persisted receipt, impact and blockers; no private connection settings. |
+| `POST` | `/indexes/operations/{id}/confirm` | Body: `{confirmation, external_usage_checked?}`. Exact logical name for default/unregister; exact physical name for deletion. Removal also requires explicit confirmation that external consumers were checked. Edit does not need typed confirmation. |
+| `POST` | `/indexes/operations/{id}/refresh-preview` | Reverify an existing operation against current SQL/backend evidence, retaining any deletion fence. Requires a fresh confirmation before applying. |
+
+Edits require `pipeline`/`admin` in the acting tenant. Default changes and both
+removal actions require tenant `admin`. A role in another tenant or platform-only
+`master_admin` grants no additional tenant-data access. Legacy Marqo operations
+retain their existing behavior; these new managed actions are Qdrant-only.
+
+Every action starts with a saved preview. Physical changes verify live payloads,
+ownership, aliases, registrations and known pipeline consumers. Confirm rechecks
+the evidence and blocks drift; previews expire after 15 minutes. Storage changes
+and physical deletion require an exclusive, matching pipeline creation marker.
+Unmarked legacy/unregistered collections cannot be physically deleted here.
+
+`set_default` is a promotion of an already populated destination, not a copy or
+rebuild. It checks exact current SQL chunk IDs/text/tags/reference flags and
+visibility in the destination, including documents with an unset index and
+documents explicitly assigned to the old default. Missing/stale/excluded or
+unexpected document records, unfinished work and conflicting pinned prepared
+imports block promotion. All affected document assignments and default flags
+then commit together. Existing source vectors are retained. This changes
+pipeline ingestion and the workbench's default selection; external chat/voice
+routes and environment-pinned prepared-import destinations are not changed.
+
+`unregister` removes only the logical registration and retains backend contents.
+`delete` removes the physical collection only after assigned documents and
+active/default/shared/aliased/known-consumer references have been reconciled.
+SQL documents and chunks are retained. External consumers cannot be discovered
+automatically; the confirmation is an operator check, not a claim of complete
+network-wide discovery. The old Qdrant force-delete, tenant cascade-delete and
+admin recreate paths cannot bypass this flow.
+
+Existing Qdrant tenant adoption and additional-index creation do not implicitly
+select a default. Ingestion respects the selected default and cannot replace it
+by auto-provisioning a logical `default` index. If registrations exist without a
+default, choose an explicit index or have a tenant admin promote one. Fresh
+tenant bootstrap remains supported. Historical document purges treat a
+confirmed-deleted, still-absent collection as already purged; all recreation
+remains fenced.
+
+Receipts use `checking`, `preview`, `blocked`, `running`, `needs_retry` and
+`completed`. A successful HTTP response alone does not prove completion: inspect
+`status`. Only verified backend deletion removes the SQL registration. A lost
+response retains the registration and a durable collection/logical-name fence;
+reload the detail page and recover the saved operation. Recheck can finish SQL
+cleanup after backend deletion has already succeeded. Completed confirms are
+idempotent. Unregister/delete permanently retire the logical name to prevent
+old jobs from recreating it; create a new logical name for a new destination.
+Restart preserves these fences and does not bootstrap a deliberately emptied,
+retired registry. Recovery audit records identify both the requesting user and
+the admin who completed the action.
+
+`index_operations`, `index_tombstones` and `index_retired_bindings` are additive
+SQLite state. Deploy the API and **all Qdrant-writing workers together**, sharing
+the SQLite volume and its POSIX collection-lock directory
+(`.<database-name>-collection-locks`). These writers reject durable physical
+deletion fences before writes or automatic recreation. Older independent
+writers/direct Qdrant clients do not participate in these protections and must
+be stopped or reconciled before physical deletion. No SQL write transaction is
+held while calling Qdrant.
 
 ---
 

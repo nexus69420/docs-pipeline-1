@@ -37,7 +37,7 @@ def operation_lock(operation_id):
 
 def get(operation_id):
     with db.get_connection() as conn:
-        row = conn.execute("SELECT * FROM index_creations WHERE id = ?", (operation_id,)).fetchone()
+        row = conn.execute("SELECT c.*, t.status AS registration_status FROM index_creations c LEFT JOIN tenant_indexes t ON t.creation_id=c.id WHERE c.id = ?", (operation_id,)).fetchone()
         return dict(row) if row else None
 
 
@@ -52,7 +52,7 @@ def recent(instances):
         return []
     with db.get_connection() as conn:
         rows = conn.execute(
-            f"SELECT * FROM index_creations WHERE instance IN ({','.join('?' for _ in instances)}) ORDER BY created_at DESC, id DESC LIMIT 50",
+            f"SELECT c.*, t.status AS registration_status FROM index_creations c LEFT JOIN tenant_indexes t ON t.creation_id=c.id WHERE c.instance IN ({','.join('?' for _ in instances)}) ORDER BY c.created_at DESC, c.id DESC LIMIT 50",
             instances,
         ).fetchall()
         return [dict(row) for row in rows]
@@ -62,6 +62,7 @@ def reserve(record):
     """Reserve a tenant/name once; a lost response can use the same request key."""
     with db.get_connection() as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
+        db._assert_binding_available(conn, record["instance"], record["name"])
         if conn.execute("SELECT 1 FROM tenant_indexes WHERE instance = ? AND name = ?", (record["instance"], record["name"])).fetchone():
             raise ValueError("An index with this name is already registered")
         try:
@@ -92,6 +93,7 @@ def register(record):
         tenant = conn.execute("SELECT status FROM tenants WHERE id = ?", (record["instance"],)).fetchone()
         if not tenant or tenant["status"] != "active":
             raise ValueError("Tenant is no longer active; registration was not published")
+        db._assert_binding_available(conn, record["instance"], record["name"])
         existing = conn.execute("SELECT * FROM tenant_indexes WHERE instance = ? AND name = ?", (record["instance"], record["name"])).fetchone()
         if existing:
             if existing["creation_id"] != record["id"] or existing["marqo_index"] != record["physical_index"]:

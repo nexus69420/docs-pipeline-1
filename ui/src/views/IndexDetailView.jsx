@@ -4,6 +4,7 @@ import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Notice } from '../components/Notice'
 import { IndexMetrics, IndexState } from '../components/IndexInventoryParts'
+import IndexManagementPanel from '../components/IndexManagementPanel'
 import { fetchJson, formatCompactDateTime, getSearchResultSnippet, getSearchResultTitle } from '../lib/pipelineUi'
 
 const PAGE_SIZE = 25
@@ -19,6 +20,8 @@ export default function IndexDetailView() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [refresh, setRefresh] = useState(0)
+  const [removed,setRemoved] = useState('')
+  const [actionMessage,setActionMessage] = useState('')
   const [question, setQuestion] = useState('')
   const [binding, setBinding] = useState('')
   const [searching, setSearching] = useState(false)
@@ -35,6 +38,8 @@ export default function IndexDetailView() {
     setSearching(false)
     return () => request.current?.abort()
   }, [name, refresh])
+
+  useEffect(()=>{setRemoved('');setActionMessage('')},[name])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -94,8 +99,10 @@ export default function IndexDetailView() {
       <Button variant="outline" disabled={loading} onClick={() => setRefresh(v => v + 1)}>Refresh details</Button>
     </div>
     {error && <Notice tone="error">{error}</Notice>}
+    {actionMessage && <Notice tone="success">{actionMessage}</Notice>}
+    {removed && <Notice tone="success">{removed==='delete'?'Collection deletion was verified. SQL source documents/chunks were retained.':'Registration removed. Backend collection and data were retained.'} <Link to="/indexes" className="underline">Return to index inventory</Link></Notice>}
     {loading && <p role="status">Loading collection details…</p>}
-    {row && <>
+    {row && !removed && <>
       <section className="panel p-4 space-y-4">
         <p className="text-xs text-muted-foreground font-mono break-all">Collection: {row.physical_index}</p>
         <div className="flex flex-wrap gap-3 items-center"><IndexState row={row} /><span className="text-sm text-muted-foreground">{data.backend.toUpperCase()} · {data.connection} · Checked {formatCompactDateTime(data.checked_at)}</span></div>
@@ -120,6 +127,8 @@ export default function IndexDetailView() {
           {row.settings ? <pre className="mt-2 p-3 bg-muted text-xs rounded overflow-auto max-h-80">{JSON.stringify(row.settings, null, 2)}</pre> : <p className="text-sm mt-2">Live settings unavailable or not authorised.</p>}
         </details>
       </section>
+      {row.registrations.length>0 && <IndexManagementPanel registrations={row.registrations} settings={row.settings}
+        onChanged={message=>{setActionMessage(message);setRefresh(v=>v+1)}} onRemoved={setRemoved} />}
       <section className="panel p-4 space-y-3">
         <h2 className="font-semibold">Pipeline documents</h2>
         <p className="text-xs text-muted-foreground">Current assignments and historical receipts for this collection. Open a document to inspect its stored chunks. These records do not enumerate backend-only content.</p>

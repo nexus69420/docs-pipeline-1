@@ -922,6 +922,16 @@ class VectorStore(Protocol):
         """Finish and verify the passage schema, only for this operation's collection."""
         ...
 
+    def inspect_collection(self, index: str, instance: str) -> dict:
+        """Read config and complete payload identity/ownership digests, not vectors."""
+        ...
+
+    def update_owned_storage(self, index: str, token: str, on_disk_payload: bool) -> None:
+        ...
+
+    def delete_owned_index(self, index: str, token: str) -> None:
+        ...
+
     def delete_index(self, index: str) -> None:
         """Drop ``index`` and everything in it."""
         ...
@@ -1133,6 +1143,15 @@ class MarqoStore:
 
     def ensure_owned_index(self, index: str, token: str, *, on_disk_payload: bool | None = None) -> None:
         raise VectorStoreError("Managed index creation requires Qdrant")
+
+    def inspect_collection(self, index: str, instance: str) -> dict:
+        raise VectorStoreError("Managed collection operations require Qdrant")
+
+    def update_owned_storage(self, index: str, token: str, on_disk_payload: bool) -> None:
+        raise VectorStoreError("Managed collection operations require Qdrant")
+
+    def delete_owned_index(self, index: str, token: str) -> None:
+        raise VectorStoreError("Managed collection operations require Qdrant")
 
     def list_indexes(self) -> list[Any]:
         try:

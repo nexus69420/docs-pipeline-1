@@ -39,6 +39,7 @@ from ..vector_store import (
     passage_schema_field_names,
     project_records,
 )
+from ..index_locks import guard_store
 
 SUPPORTED_INPUT_EXTENSIONS = {
     ".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".csv", ".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff"
@@ -1177,6 +1178,7 @@ def _write_records(
 ) -> dict:
     """Write records checked by :func:`_verify_ingest_target_index`, creating the
     index only when that check found none."""
+    store = guard_store(store)
     activity.logger.info(f"Ingesting {len(records)} records to Marqo at {store.url}")
 
     if not report.exists:
@@ -1324,7 +1326,7 @@ async def ingest_document_from_db(
         size_bytes=payload_size,
         metadata={"record_count": len(records), "index_name": index_name},
     )
-    store = get_vector_store()
+    store = guard_store(get_vector_store())
     # Run all non-mutating checks before purge so a target that cannot accept
     # writes never gets wiped first.
     report, index_field_names = _verify_ingest_target_index(

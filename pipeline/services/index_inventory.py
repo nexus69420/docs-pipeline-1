@@ -116,6 +116,9 @@ def read_inventory(user, *, target=None, limit=50, offset=0, query=""):
                 member(row["physical_index"], d["workflow_id"])["assigned"] = True
 
     for h in snapshot["history"]:
+        physical = physical_for(h["index_name"])
+        if h["status"] == "removed" and physical not in rows and live_names is not None and physical not in live_names:
+            continue  # Retain SQL audit history without resurrecting deleted inventory cards.
         row = entry(h["index_name"])
         member(row["physical_index"], h["workflow_id"])["history"].append(h)
 

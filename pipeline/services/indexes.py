@@ -7,6 +7,7 @@ from typing import Optional
 from fastapi import HTTPException
 
 from .. import db, vector_store
+from ..index_locks import guard_store
 from ..search_query import Filter, Match, any_of
 from ..auth.models import AuthUser
 from ..auth.tenancy import allowed_instances
@@ -126,7 +127,7 @@ def create_marqo_index_with_schema(
     settings_override: Optional[dict] = None,
 ) -> dict:
     """Create a physical Marqo index with the canonical passage schema."""
-    store = vector_store.get_vector_store()
+    store = guard_store(vector_store.get_vector_store())
     settings = vector_store.passage_index_settings(
         model=embedding_model,
         overrides=settings_override,
@@ -161,7 +162,7 @@ def delete_single_chunk_from_marqo(
     index_name: str = "documents-index",
     workflow_id: Optional[str] = None,
 ) -> dict:
-    return vector_store.get_vector_store().delete_chunk(
+    return guard_store(vector_store.get_vector_store()).delete_chunk(
         document_id,
         chunk_num,
         index_name,
@@ -175,7 +176,7 @@ def delete_chunks_from_marqo(
     index_name: str = "documents-index",
     workflow_id: Optional[str] = None,
 ) -> dict:
-    return vector_store.get_vector_store().delete_document(
+    return guard_store(vector_store.get_vector_store()).delete_document(
         document_id,
         index_name,
         workflow_id=workflow_id,

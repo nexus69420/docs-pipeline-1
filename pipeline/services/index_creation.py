@@ -78,7 +78,8 @@ def public(record):
     return {key: record[key] for key in (
         "id", "instance", "name", "display_name", "purpose", "physical_index",
         "backend", "status", "error_message", "created_at", "updated_at",
-    )} | {"on_disk_payload": bool(record["on_disk_payload"]), "embedding_model": json.loads(record["profile_json"])["model"]}
+    )} | {"on_disk_payload": bool(record["on_disk_payload"]), "embedding_model": json.loads(record["profile_json"])["model"],
+          "registration_active":record.get("registration_status") == "active"}
 
 
 def visible(operation_id, user):

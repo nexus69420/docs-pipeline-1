@@ -141,11 +141,11 @@ export default function NewIndexView() {
         </fieldset>
       </form>}
       {receipt && <section aria-label="Index creation result" className="panel p-4 space-y-3">
-        <Notice tone={receipt.status === 'completed' ? 'success' : 'warning'}>{statusLabel(receipt.status)}: {receipt.instance} / {receipt.name}</Notice>
+        <Notice tone={receipt.status === 'completed' && receipt.registration_active!==false ? 'success' : 'warning'}>{receipt.status==='completed' && receipt.registration_active===false?'Created earlier; registration now unavailable':statusLabel(receipt.status)}: {receipt.instance} / {receipt.name}</Notice>
         {receipt.error_message && <p className="text-sm">{receipt.error_message}</p>}
         <p className="text-xs text-muted-foreground break-all">Collection: {receipt.physical_index}</p>
         {receipt.status === 'completed' ? <div className="flex flex-wrap gap-3 items-center">
-          <Link className="text-primary text-sm hover:underline" to={`/indexes/detail?name=${encodeURIComponent(receipt.physical_index)}`}>Inspect new collection →</Link>
+          {receipt.registration_active!==false?<Link className="text-primary text-sm hover:underline" to={`/indexes/detail?name=${encodeURIComponent(receipt.physical_index)}`}>Inspect new collection →</Link>:<p className="text-sm">This registration was removed or is being retired. The original creation receipt does not recreate it.</p>}
           <Button variant="outline" onClick={startAnother}>Add another index</Button>
         </div> : <>
           <p className="text-xs text-muted-foreground">Registration has not been confirmed. A collection may already exist for this saved request. Retry checks ownership and finishes verification; it does not create a replacement or delete data.</p>
@@ -162,7 +162,7 @@ export default function NewIndexView() {
         <ul className="space-y-3">{requests.map(record => <li key={record.id} className="border border-border p-3 rounded space-y-2 text-sm">
           <p className="font-medium">{record.display_name || record.name} · {record.instance} / {record.name}</p>
           <p>{statusLabel(record.status)} · {formatCompactDateTime(record.updated_at)}</p>
-          {record.status === 'completed' ? <Link className="text-primary hover:underline" to={`/indexes/detail?name=${encodeURIComponent(record.physical_index)}`}>Inspect collection →</Link>
+          {record.status === 'completed' ? record.registration_active===false?<p className="text-muted-foreground">Registration removed or unavailable</p>:<Link className="text-primary hover:underline" to={`/indexes/detail?name=${encodeURIComponent(record.physical_index)}`}>Inspect collection →</Link>
             : <Button type="button" variant="outline" disabled={busy} onClick={() => retry(record)}>Check / retry {record.name}</Button>}
         </li>)}</ul>
       </section>

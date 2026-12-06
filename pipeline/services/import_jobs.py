@@ -10,6 +10,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
 from .. import db, import_state
+from ..index_locks import guard_store
 from ..auth.permissions import Permission
 from ..ingestion_records import prepare_ingestion_records
 from ..vector_store import get_vector_store, resolve_backend_index, vector_store_backend
@@ -43,7 +44,7 @@ def assert_pinned_target(doc, pub, *, physical=None):
 
 
 def check_index(target, records=None):
-    store = get_vector_store(url=target["backend_url"])
+    store = guard_store(get_vector_store(url=target["backend_url"]))
     report = store.describe_index(target["physical_index"])
     if not report.exists or not report.has_passage_tensor:
         raise ValueError("DEV import index must already exist with a passage tensor")
