@@ -62,6 +62,11 @@ retirement requires checking those embedding consumers separately.
 tenant. It separates the stored target from observed target, verification state
 and last check. PROD has no controls. Managed DEV previews/confirmations and
 saved-operation reads require admin **in the acting tenant**.
+DEV switching and destructive index controls (delete, unregister and changing
+the ingestion default) reject the local authentication bypass. Deploy with
+`AUTH_DISABLED=false` and the configured identity provider; tenant viewers,
+curators and platform-only admins cannot acquire those controls through another
+tenant's admin role.
 
 - `POST /indexes/search-services/{id}/preview`, body `{"index":"logical_name"}`.
 - `GET /indexes/search-routing/{operation_id}`.
@@ -76,8 +81,8 @@ The preview shows the destination record count. Ingestion defaults and PROD
 routes do not change.
 
 The gateway's identity, connection, profile and saved revision are checked.
-Configured PROD monitors must be available and must not report a managed DEV
-gateway, including under another URL. A managed DEV URL cannot also be declared
+All configured PROD monitors, including other tenants' services, must be available
+and must not report a managed DEV gateway, including under another URL. A managed DEV URL cannot also be declared
 as a PROD endpoint. Unregistered outside consumers still require deployment
 review; the website cannot discover arbitrary clients.
 
@@ -95,6 +100,9 @@ search holds a shared lock; switches/deletion take the corresponding exclusive
 locks. Active managed routes protect their registrations and physical targets.
 Configured/reported PROD targets and unknown configured external usage protect
 physical deletion, even if an operator ticks the manual external-consumer box.
+These checks cover every configured external service, regardless of its owning
+tenant; foreign service identities are hidden from tenant operators. An outage
+can therefore block deletion until an operator verifies the dependency.
 Connection/definition drift during an unresolved switch requires operator
 reconciliation/restoring the approved configuration, not silent redirection.
 

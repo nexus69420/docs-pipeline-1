@@ -512,3 +512,85 @@ def test_http_guards_and_legacy_force_paths_cannot_bypass_lifecycle(setup,test_c
     assert test_client.delete("/tenants/a?confirm=true").status_code==409
     assert test_client.post("/admin/index/create?index_name=target&recreate_if_exists=true").status_code==409
     assert not store.deleted and db.get_index("a","new")
+
+
+@pytest.mark.parametrize("actor,expected",[
+    (None,401),
+    (member("a","viewer"),403),
+    (member("a","content_curator"),403),
+    (member("b","admin"),404),
+    (member({"a":["viewer"],"b":["admin"]}),403),
+    (master_admin(),403),
+    (member("a"),403),
+])
+def test_http_delete_permission_is_rechecked_for_every_destructive_step(setup,test_client,monkeypatch,actor,expected):
+    db,store,admin=setup
+    receipt=preview(admin,"delete")
+    assert receipt["status"]=="preview"
+    before=deepcopy(store.collections)
+    monkeypatch.setenv("AUTH_DISABLED","false")
+    monkeypatch.setattr(deps,"decode_and_validate_token",lambda token,config:actor)
+    if actor: test_client.headers["Authorization"]="Bearer principal"
+    requests=[
+        ("/tenants/a/indexes/new/management/preview",{"action":"delete"}),
+        (f"/indexes/operations/{receipt['id']}/confirm",{"confirmation":"target","external_usage_checked":True}),
+        (f"/indexes/operations/{receipt['id']}/refresh-preview",None),
+    ]
+    for url,body in requests:
+        response=test_client.post(url,json=body)
+        assert response.status_code==expected,(url,response.text)
+    assert state.get(receipt["id"])["status"]=="preview"
+    assert store.collections==before and not store.deleted
+    assert db.get_index("a","new")["status"]=="active"
+
+
+@pytest.mark.parametrize("body",[
+    {},
+    {"confirmation":"wrong","external_usage_checked":True},
+    {"confirmation":"source","external_usage_checked":True},
+    {"confirmation":"target"},
+    {"confirmation":"target","external_usage_checked":False},
+    {"confirmation":"target","external_usage_checked":"true"},
+    {"confirmation":"target","external_usage_checked":1},
+    {"confirmation":"target","external_usage_checked":True,"instance":"b"},
+    {"confirmation":"target","external_usage_checked":True,"physical_index":"source"},
+    {"confirmation":"target","external_usage_checked":True,"action":"delete"},
+])
+def test_http_delete_cannot_skip_or_retarget_exact_confirmation(setup,test_client,monkeypatch,body):
+    db,store,admin=setup
+    receipt=preview(admin,"delete")
+    before=deepcopy(store.collections)
+    monkeypatch.setenv("AUTH_DISABLED","false")
+    monkeypatch.setattr(deps,"decode_and_validate_token",lambda token,config:admin)
+    test_client.headers["Authorization"]="Bearer admin"
+    response=test_client.post(f"/indexes/operations/{receipt['id']}/confirm",json=body)
+    assert response.status_code in {400,422},response.text
+    assert store.collections==before and not store.deleted
+    assert state.get(receipt["id"])["status"]=="preview"
+
+
+def test_role_revocation_prevents_resuming_an_interrupted_delete(setup):
+    db,store,admin=setup
+    receipt=preview(admin,"delete")
+    store.fail="delete_before"
+    assert apply(admin,receipt)["status"]=="needs_retry"
+    revoked=member("a","viewer",sub=admin.user_id)
+    assert http_status(lambda:apply(revoked,receipt))==403
+    assert http_status(lambda:management.recheck(receipt["id"],revoked))==403
+    assert not store.deleted and "target" in store.collections
+    assert state.get(receipt["id"])["status"]=="needs_retry"
+
+
+def test_disabled_auth_cannot_grant_destructive_index_controls(setup,test_client):
+    from pipeline.auth.models import local_bypass_user
+    db,store,admin=setup
+    bypass=local_bypass_user()
+    assert not management.controls("a","new",bypass)["can_admin"]
+    for action in ["delete","unregister","set_default"]:
+        assert http_status(lambda:preview(bypass,action))==403
+        receipt=preview(admin,action)
+        if receipt["status"]=="preview":
+            assert http_status(lambda:apply(bypass,receipt))==403
+            assert http_status(lambda:management.recheck(receipt["id"],bypass))==403
+    assert test_client.post("/tenants/a/indexes/new/management/preview",json={"action":"delete"}).status_code==403
+    assert not store.deleted and db.get_index("a","new")["status"]=="active"

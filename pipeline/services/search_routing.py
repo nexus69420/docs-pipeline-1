@@ -32,6 +32,8 @@ def definition(consumer_id,user,*,write=False):
     except ValueError as exc: raise HTTPException(503,str(exc)) from exc
     if not consumer: raise HTTPException(404,"Search service not found")
     access.assert_can_view_tenant(user,consumer.instance)
+    if write and user.token_disabled_mode:
+        raise HTTPException(403,"DEV switching requires enabled authentication and admin in the tenant")
     needed=Permission.ADMIN if write else Permission.SEARCH
     if needed not in user.permissions_in(consumer.instance): raise HTTPException(403,"Requires permission in this tenant")
     if write and (consumer.environment!="dev" or consumer.kind!="managed"):
@@ -74,7 +76,7 @@ def list_consumers(user):
         verified=bool(c.kind=="managed" and saved and observed.get("identity_verified")
                       and observed["state"]=="reported" and observed.get("revision")==saved["revision"]
                       and observed.get("collection")==saved["physical_index"])
-        admin=Permission.ADMIN in user.permissions_in(c.instance)
+        admin=Permission.ADMIN in user.permissions_in(c.instance) and not user.token_disabled_mode
         with db.get_connection() as conn:
             operations=[public(dict(r)) for r in conn.execute("SELECT * FROM search_route_operations WHERE consumer_id=? AND instance=? ORDER BY created_at DESC LIMIT 10",(c.id,c.instance))] if admin and c.kind=="managed" and c.environment=="dev" else []
         recovery=bool(c.kind=="managed" and saved and not saved["verified_at"])
@@ -150,7 +152,9 @@ def gateway_matches(c,saved):
 def production_evidence(c):
     result=[]
     for prod in consumers.definitions():
-        if prod.environment!="prod" or prod.instance!=c.instance: continue
+        # A differently labelled/tenanted PROD service may still reach this
+        # DEV gateway. Tenant membership is not evidence of route isolation.
+        if prod.environment!="prod": continue
         observed=consumers.probe(prod)
         if observed["state"]!="reported": raise ValueError("A configured PROD target is unverified; DEV switching is blocked until its isolation can be checked")
         if observed.get("reported_consumer_id")==c.id or observed.get("reported_environment")=="dev":

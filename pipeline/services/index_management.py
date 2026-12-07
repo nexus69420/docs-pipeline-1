@@ -44,6 +44,8 @@ def digest(value):
 
 def authorise(user, instance, action):
     instance = access.assert_can_manage_indexes(user, instance)
+    if action != "edit" and user.token_disabled_mode:
+        raise HTTPException(403, "Index removal/default changes require enabled authentication and admin in the tenant")
     if action != "edit" and Permission.ADMIN not in user.permissions_in(instance):
         raise HTTPException(403, "This index action requires admin in the tenant")
     return instance
@@ -71,7 +73,7 @@ def controls(instance, name, user):
     permissions = user.permissions_in(instance)
     can_edit = bool(permissions & {Permission.PIPELINE, Permission.ADMIN})
     return {"enabled": vector_store.vector_store_backend() == "qdrant", "can_edit": can_edit,
-            "can_admin": Permission.ADMIN in permissions, "model_read_only": True,
+            "can_admin": Permission.ADMIN in permissions and not user.token_disabled_mode, "model_read_only": True,
             "operations": [public(r) for r in state.recent(instance,row["name"])] if can_edit else []}
 
 

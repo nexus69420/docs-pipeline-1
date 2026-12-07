@@ -129,12 +129,17 @@ def probe(consumer):
 
 
 def protections(instance):
-    """Point-in-time external usage evidence, called outside SQL transactions."""
+    """Global external usage evidence; physical deletion crosses tenant scope.
+
+    A service's owning tenant does not prove which physical collection it
+    consumes. Check every configured observation and hide foreign identities.
+    Called outside SQL transactions.
+    """
     rows=[]
     for consumer in definitions():
-        if consumer.instance!=instance or consumer.kind!="observed": continue
+        if consumer.kind!="observed": continue
         observed=probe(consumer)
-        rows.append({"id":consumer.id,"label":consumer.label,
+        rows.append({"id":consumer.id,"label":consumer.label if consumer.instance==instance else "Other tenant search service",
                      "protected_collection":consumer.protected_collection,
                      "collection":observed.get("collection"),"state":observed["state"]})
     return rows

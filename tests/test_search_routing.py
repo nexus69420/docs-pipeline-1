@@ -56,7 +56,8 @@ def configured(db_connection,monkeypatch):
         c.execute("UPDATE tenant_indexes SET creation_id='target-owner' WHERE instance='a' AND name='new'")
     store=GatewayStore();monkeypatch.setattr(vector_store,'get_vector_store',lambda:store)
     gateway=TestClient(search_gateway.app)
-    calls=[];faults={'readback':False,'prod_down':False,'prod_target':'source','prod_uses_dev':False}
+    calls=[];faults={'readback':False,'prod_down':False,'prod_target':'source','prod_uses_dev':False,
+                    'foreign_down':False,'foreign_target':'foreign','foreign_uses_dev':False}
     def transport(request):
         calls.append((request.method,request.url.host))
         if request.url.host=='managed.invalid':
@@ -64,6 +65,10 @@ def configured(db_connection,monkeypatch):
                 return httpx.Response(503,json={'secret':'do-not-return'})
             response=gateway.get('/health',headers={'Authorization':request.headers.get('Authorization','')})
             return httpx.Response(response.status_code,json=response.json())
+        if request.url.host=='foreign.invalid':
+            if faults['foreign_down']: return httpx.Response(503,json={})
+            return httpx.Response(200,json={'backend':'qdrant','tenant':'b','collection':faults['foreign_target'],
+                                 **({'consumer_id':'dev-vet','environment':'dev'} if faults['foreign_uses_dev'] else {})})
         if faults['prod_down']: return httpx.Response(500,text='private upstream key=do-not-return')
         return httpx.Response(200,json={'backend':'qdrant','tenant':'a','collection':faults['prod_target'],
                              **({'consumer_id':'dev-vet','environment':'dev'} if faults['prod_uses_dev'] else {})})
@@ -121,6 +126,52 @@ def test_prod_is_read_only_even_for_admin_and_bypass(configured):
     rows=routing.list_consumers(member('a','viewer'))['services']
     assert all(not r['can_switch'] and not r['choices'] and not r['operations'] for r in rows)
     assert 'foreign.invalid' not in [host for _,host in calls]
+
+
+@pytest.mark.parametrize('fault',['protected','observed','unknown'])
+def test_other_tenant_external_usage_blocks_physical_deletion_without_disclosure(configured,monkeypatch,fault):
+    store,user,gateway,calls,faults,entries=configured
+    if fault=='protected': entries[2]['protected_collection']='target'
+    if fault=='observed': faults['foreign_target']='target'
+    if fault=='unknown': faults['foreign_down']=True
+    monkeypatch.setenv('SEARCH_CONSUMERS_JSON',json.dumps(entries))
+    before=deepcopy(store.collections)
+    p=management.preview('a','new',management.Change(action='delete'),user)
+    assert p['status']=='blocked'
+    assert 'Foreign private' not in json.dumps(p)
+    assert 'foreign-prod' not in json.dumps(p)
+    assert store.collections==before and not store.deleted
+
+
+@pytest.mark.parametrize('fault',['unknown','shared_gateway'])
+def test_other_tenant_prod_must_be_isolated_before_dev_switch(configured,fault):
+    store,user,gateway,calls,faults,entries=configured
+    if fault=='unknown': faults['foreign_down']=True
+    else: faults['foreign_uses_dev']=True
+    assert http_status(lambda:preview(user))==409
+    assert consumers.route('dev-vet') is None and not store.deleted
+
+
+def test_other_tenant_usage_change_invalidates_existing_delete_confirmation(configured):
+    store,user,gateway,calls,faults,entries=configured
+    p=management.preview('a','new',management.Change(action='delete'),user)
+    assert p['status']=='preview'
+    faults['foreign_target']='target'
+    result=management.execute(p['id'],management.Confirm(confirmation='target',external_usage_checked=True),user)
+    assert result['status']=='blocked' and not store.deleted
+
+
+def test_disabled_auth_cannot_grant_dev_switch_controls(configured,test_client):
+    from pipeline.auth.models import local_bypass_user
+    store,user,gateway,calls,faults,entries=configured
+    bypass=local_bypass_user()
+    receipt=preview(user)
+    assert http_status(lambda:preview(bypass))==403
+    assert http_status(lambda:apply(bypass,receipt))==403
+    assert http_status(lambda:routing.visible(receipt['id'],bypass))==403
+    assert all(not row['can_switch'] for row in routing.list_consumers(bypass)['services'])
+    assert test_client.post('/indexes/search-services/dev-vet/preview',json={'index':'new'}).status_code==403
+    assert consumers.route('dev-vet') is None and not store.deleted
 
 
 @pytest.mark.parametrize('fault',['missing','empty','mixed','model','registration','alias_drift','config_drift','content_drift','expired'])
